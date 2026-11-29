@@ -54,7 +54,7 @@ constexpr rgba c_disabled{ 24, 18, 19, 215 };
 
 constexpr rgba c_ok{ 98, 214, 122 }, c_warn{ 246, 188, 76 }, c_bad{ 242, 96, 82 }, c_missing{ 138, 122, 114 };
 
-enum action { a_game_folder, a_game_iso, a_update_download, a_dlc_add, a_dlc_clear, a_rap_add, a_download, a_play };
+enum action { a_add_files, a_add_folder, a_update_download, a_dlc_details, a_dlc_clear, a_download, a_play };
 
 struct face {
     SDL_Texture* tex = nullptr;
@@ -244,6 +244,7 @@ public:
             finish_check();
             finish_job();
             start_check();
+            auto_download();
             if (play) return true;
             draw();
         }
@@ -473,7 +474,11 @@ private:
 
         text_shadow(hero_title, "VAJRA", k_pad, 42.f, c_gold_bright, 3.0f);
         text_shadow(hero_sub, "ASURA'S WRATH", k_pad + 2.f, 96.f, c_gold, 0.8f);
-        text_shadow(body, "Select your game files below, or drag and drop them anywhere.", k_pad, k_hero_h - 36.f, c_sub);
+        float header_w = k_w - 2 * k_pad;
+        for (const button& b : buttons)
+            if (b.id == a_add_files || b.id == a_add_folder) header_w = std::min(header_w, b.r.x - 16.f - k_pad);
+        text_shadow(body, fit(body, "Add your game files, or drag and drop files or folders anywhere.", header_w), k_pad, k_hero_h - 60.f, c_sub);
+        text_shadow(body, fit(body, "The 1.02 update and audio codecs then download from Sony automatically. DLC is optional.", header_w), k_pad, k_hero_h - 36.f, c_dim);
 
         const float panel_h = 5.f * k_row_h + 16.f;
         const SDL_FRect pr{ k_pad, k_panel_y, k_w - 2 * k_pad, panel_h };
@@ -485,10 +490,10 @@ private:
         const char* names[] = { "Game", "Update 1.02", "DLC", "Licences", "Firmware" };
         const char* hints[] = {
             "BLES01227 (EU) or BLUS30721 (US) disc folder or decrypted ISO",
-            "Official 1.02 patch (automatic Sony download)",
+            "Official 1.02 patch, downloaded from Sony for your game's region",
             "Optional DLC .pkg packages",
-            "Optional .rap licences for DLC",
-            "PS3 audio codecs (automatic Sony download)",
+            "Found automatically next to each DLC .pkg",
+            "PS3 audio codecs, downloaded from Sony",
         };
         const item_status* items[] = { &check.game, &check.update, &check.dlc, &check.licences, &check.firmware };
         for (int i = 0; i < 5; i++) draw_row(i, names[i], hints[i], *items[i], dt);
@@ -664,20 +669,43 @@ private:
             std::reverse(buttons.end() - (ptrdiff_t)items.size(), buttons.end());
         };
 
-        add_row_btns(0, { { "Select Folder", a_game_folder, btn_style::secondary }, { "Select ISO", a_game_iso, btn_style::secondary } });
-        add_row_btns(1, { { check.update.state == item_state::ok ? "Redownload" : "Download", a_update_download,
-                            check.update.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
-        if (paths.dlcs.empty()) add_row_btns(2, { { "Add DLC", a_dlc_add, btn_style::secondary } });
-        else add_row_btns(2, { { "Add DLC", a_dlc_add, btn_style::secondary }, { "Clear", a_dlc_clear, btn_style::secondary } });
-        add_row_btns(3, { { "Add .rap", a_rap_add, check.licences.state == item_state::warn ? btn_style::gold : btn_style::secondary } });
+        const bool wanted = check.game.state != item_state::ok || check.licences.state == item_state::warn;
+        float hx = k_w - k_pad;
+        for (const auto& [label, id, style] : { std::tuple{ "Add Folder\xE2\x80\xA6", a_add_folder, btn_style::secondary },
+                                                std::tuple{ "Add Files\xE2\x80\xA6", a_add_files, wanted ? btn_style::gold : btn_style::secondary } }) {
+            const float w = std::max(120.f, measure(btn_font, label) + 32.f);
+            hx -= w;
+            buttons.push_back({ { hx, k_hero_h - 54.f, w, 38.f }, label, id, !busy, style });
+            hx -= 10.f;
+        }
+        std::reverse(buttons.begin(), buttons.end());
+        if (!check.title_id.empty())
+            add_row_btns(1, { { check.update.state == item_state::ok ? "Redownload" : "Download", a_update_download,
+                                check.update.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
+        if (!report.empty() && !paths.dlcs.empty())
+            add_row_btns(2, { { report_pinned ? "Hide" : "Details", a_dlc_details, btn_style::secondary }, { "Clear", a_dlc_clear, btn_style::secondary } });
+        else if (!report.empty()) add_row_btns(2, { { report_pinned ? "Hide" : "Details", a_dlc_details, btn_style::secondary } });
+        else if (!paths.dlcs.empty()) add_row_btns(2, { { "Clear", a_dlc_clear, btn_style::secondary } });
         add_row_btns(4, { { check.firmware.state == item_state::ok ? "Reinstall" : "Download", a_download,
                             check.firmware.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
 
         const bool ready = check.ready() && !busy;
-        buttons.push_back({ { k_pad, k_h - 78.f, k_w - 2 * k_pad, 54.f },
-                            ready ? "Play" : checking_files ? "Checking files\xE2\x80\xA6" : "Complete required setup above to play",
-                            a_play, ready, btn_style::play });
+        buttons.push_back({ { k_pad, k_h - 78.f, k_w - 2 * k_pad, 54.f }, play_label(checking_files), a_play, ready, btn_style::play });
         focus = std::clamp(focus, 0, (int)buttons.size() - 1);
+    }
+
+    std::string play_label(bool checking_files) const
+    {
+        if (checking_files) return "Checking files\xE2\x80\xA6";
+        if (job.phase == 1) return "Downloading\xE2\x80\xA6";
+        if (job.phase == 2) return "Installing\xE2\x80\xA6";
+        if (check.ready()) return "Play";
+        if (check.game.state == item_state::missing) return "Add your game to play";
+        if (check.game.state != item_state::ok) return "Game" + std::string(k_dash) + check.game.text;
+        if (check.update.state == item_state::missing) return "Download the 1.02 update to play";
+        if (check.update.state != item_state::ok) return "Update 1.02" + std::string(k_dash) + check.update.text;
+        if (check.firmware.state != item_state::ok) return "Download the PS3 audio codecs to play";
+        return "Remove the unusable DLC to play";
     }
 
     void draw_row(int i, const char* name, const char* hint, const item_status& st, float dt)
@@ -726,7 +754,7 @@ private:
 
     void draw_report(float dt)
     {
-        const bool over = hit(row_rect(2), mouse_x, mouse_y) || hit(row_rect(3), mouse_x, mouse_y);
+        const bool over = report_pinned || hit(row_rect(2), mouse_x, mouse_y) || hit(row_rect(3), mouse_x, mouse_y);
         report_alpha += ((over && !report.empty() ? 1.f : 0.f) - report_alpha) * std::min(1.f, dt * 14.f);
         if (report_alpha < 0.01f || report.empty()) return;
         constexpr float line_h = 22.f, pad = 14.f;
@@ -930,20 +958,17 @@ private:
 
     void activate(action id)
     {
-        static const SDL_DialogFileFilter f_iso[] = { { "PS3 ISO Image", "iso;ISO" }, { "All Files", "*" } };
-        static const SDL_DialogFileFilter f_dlc[] = { { "PS3 DLC / Licence", "pkg;PKG;rap;RAP" }, { "All Files", "*" } };
-        static const SDL_DialogFileFilter f_rap[] = { { "PS3 Licence (.rap)", "rap;RAP" }, { "All Files", "*" } };
+        static const SDL_DialogFileFilter f_game[] = { { "PS3 game files (ISO, update, DLC, licence)", "iso;ISO;pkg;PKG;rap;RAP;pup;PUP" }, { "All Files", "*" } };
         switch (id) {
-        case a_game_folder: SDL_ShowOpenFolderDialog(on_pick, new pick_req{ picks }, window, nullptr, false); break;
-        case a_game_iso: SDL_ShowOpenFileDialog(on_pick, new pick_req{ picks }, window, f_iso, 2, nullptr, false); break;
+        case a_add_files: SDL_ShowOpenFileDialog(on_pick, new pick_req{ picks }, window, f_game, 2, nullptr, true); break;
+        case a_add_folder: SDL_ShowOpenFolderDialog(on_pick, new pick_req{ picks }, window, nullptr, false); break;
         case a_update_download: start_update_job(); break;
-        case a_dlc_add: SDL_ShowOpenFileDialog(on_pick, new pick_req{ picks }, window, f_dlc, 2, nullptr, true); break;
+        case a_dlc_details: report_pinned = !report_pinned; break;
         case a_dlc_clear:
             paths.dlcs.clear();
             notes.clear();
             recheck_wanted = true;
             break;
-        case a_rap_add: SDL_ShowOpenFileDialog(on_pick, new pick_req{ picks }, window, f_rap, 2, nullptr, true); break;
         case a_download: start_job({}); break;
         case a_play: play = true; break;
         }
@@ -990,7 +1015,7 @@ private:
     void start_update_job()
     {
         if (job.worker.joinable()) job.worker.join();
-        const std::string tid = check.title_id.empty() ? "BLES01227" : check.title_id;
+        const std::string tid = check.title_id;
         const std::filesystem::path pkg = default_update_pkg(exe, tid);
         job.row = 1;
         job.progress = 0;
@@ -1036,6 +1061,25 @@ private:
         });
     }
 
+    void auto_download()
+    {
+        if (job.worker.joinable() || checking.worker.joinable() || recheck_wanted || check.game.state != item_state::ok || check.title_id.empty())
+            return;
+        if (!auto_update && check.update.state == item_state::missing) {
+            auto_update = true;
+            const std::filesystem::path pkg = default_update_pkg(exe, check.title_id);
+            if (update_pkg_complete(pkg)) {
+                paths.update = pkg;
+                recheck_wanted = true;
+            } else {
+                start_update_job();
+            }
+        } else if (!auto_firmware && check.firmware.state != item_state::ok) {
+            auto_firmware = true;
+            start_job({});
+        }
+    }
+
     void finish_job()
     {
         if (job.phase < 3 || !job.worker.joinable() || checking.worker.joinable()) return;
@@ -1066,7 +1110,10 @@ private:
     std::string notice;
     check_job checking;
     bool recheck_wanted = false;
+    bool auto_update = false;
+    bool auto_firmware = false;
     float report_alpha = 0.f;
+    bool report_pinned = false;
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Cursor* cur_default = nullptr;

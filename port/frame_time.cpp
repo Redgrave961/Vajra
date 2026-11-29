@@ -1,6 +1,7 @@
 #include "assists.h"
 #include "guest.h"
 #include "pc_options.h"
+#include "ps3_sync.h"
 #include "vk/rsx_vk.h"
 #include "../ps3recomp/libs/input/pad_bindings.h"
 
@@ -157,7 +158,10 @@ const Site* lookup(uint32_t stack)
         return nullptr;
     for (;;) {
         const uint32_t version = g_version.load(std::memory_order_acquire);
-        if (version & 1) continue;
+        if (version & 1) {
+            ps3_pause();
+            continue;
+        }
         const Site* found = nullptr;
         for (uint32_t i = home(code); const uint64_t key = g_keys[i].load(std::memory_order_relaxed); i = (i + 1) & k_slot_mask) {
             if ((uint32_t)(key >> 32) != code)

@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+inline constexpr const char* k_dash = " \xE2\x80\x94 ";
+
 struct game_files {
     std::filesystem::path bdvd, hdd0, hdd1, user, flash;
     std::vector<uint8_t> elf;
@@ -71,7 +73,6 @@ game_add_result add_game_items(const std::filesystem::path& exe, game_paths& pat
                                game_add_target target = {});
 game_check check_game_paths(const std::filesystem::path& exe, const game_paths& paths);
 std::vector<report_line> dlc_report(const game_check& check, const std::vector<report_line>& notes);
-bool dlc_blocks(const dlc_status& dlc);
 std::filesystem::path firmware_dir(const std::filesystem::path& exe, const game_paths& paths);
 std::filesystem::path default_update_pkg(const std::filesystem::path& exe, const std::string& title_id);
 bool write_file_atomic(const std::filesystem::path& path, std::string_view data);

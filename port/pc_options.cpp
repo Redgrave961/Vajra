@@ -44,6 +44,7 @@ constexpr uint32_t k_value_size = 0x10;
 constexpr uint32_t k_proxy_blur[] = { 0x14, 0x18, 0x1C };
 constexpr uint32_t k_proxy_bloom_scale = 0x38;
 constexpr uint32_t k_proxy_motion_blur = 0x110;
+constexpr uint32_t k_scene_render_targets = 0x01A6CA90;
 constexpr uint32_t k_sys_settings = 0x01A56AB4;
 constexpr uint32_t k_sys_shadow_filter_quality_bias = k_sys_settings + 0x384;
 constexpr uint32_t k_sys_min_shadow_res = k_sys_settings + 0x388;
@@ -413,20 +414,12 @@ std::atomic<float> g_mouse_units{ 30.f };
 std::atomic<bool> g_invert_mouse{ false };
 std::atomic<float> g_aspect{ 1.f };
 std::atomic<bool> g_gfx_aspect_dirty{ false };
-std::atomic<uint32_t> g_fsr_sharpness{ 0u };
 std::atomic<uint32_t> g_eff_w{ 1280u };
 std::atomic<uint32_t> g_eff_h{ 720u };
 std::mutex g_res_lock;
 uint32_t g_base_res = pack_resolution(1280u, 720u);
 uint32_t g_win_w = 0, g_win_h = 0;
 uint32_t g_cur_display = RSX_VK_BORDERLESS;
-
-struct Expansion {
-    float x;
-    float y;
-};
-
-Expansion expansion(float aspect) { return { std::max(aspect, 1.f), std::max(1.f / aspect, 1.f) }; }
 
 void apply_effective_resolution_locked()
 {
@@ -454,19 +447,22 @@ void window_resized(uint32_t w, uint32_t h)
     if (g_cur_display == RSX_VK_WINDOWED) apply_effective_resolution_locked();
 }
 
+void apply_window_locked(uint32_t& rw, uint32_t& rh)
+{
+    if (g_cur_display == RSX_VK_WINDOWED) {
+        rw = g_win_w = res_width(g_base_res);
+        rh = g_win_h = res_height(g_base_res);
+    }
+    apply_effective_resolution_locked();
+}
+
 void apply_display(uint32_t value)
 {
     uint32_t rw = 0, rh = 0;
     {
         std::lock_guard<std::mutex> hold(g_res_lock);
         g_cur_display = value;
-        if (value == RSX_VK_WINDOWED) {
-            rw = res_width(g_base_res);
-            rh = res_height(g_base_res);
-            g_win_w = rw;
-            g_win_h = rh;
-        }
-        apply_effective_resolution_locked();
+        apply_window_locked(rw, rh);
     }
     rsx_vk_set_display((rsx_vk_display)value);
     if (rw && rh) rsx_vk_resize_window(rw, rh);
@@ -477,13 +473,7 @@ void apply_resolution(uint32_t value)
     {
         std::lock_guard<std::mutex> hold(g_res_lock);
         g_base_res = value;
-        if (g_cur_display == RSX_VK_WINDOWED) {
-            rw = res_width(value);
-            rh = res_height(value);
-            g_win_w = rw;
-            g_win_h = rh;
-        }
-        apply_effective_resolution_locked();
+        apply_window_locked(rw, rh);
     }
     if (rw && rh) rsx_vk_resize_window(rw, rh);
 }
@@ -497,7 +487,7 @@ void apply_aa(uint32_t value)
         rsx_vk_set_upscaler((int)value);
     }
 }
-void apply_fsr_sharpness(uint32_t value) { g_fsr_sharpness.store(std::min(value, 100u), std::memory_order_relaxed); }
+void apply_fsr_sharpness(uint32_t value) { rsx_vk_set_sharpness((float)std::min(value, 100u) * 0.01f); }
 void apply_frame_rate(uint32_t value)
 {
     const bool console = value == 30;
@@ -538,7 +528,7 @@ constexpr Option k_options[] = {
     { "resolution", "Resolution", "Internal rendering resolution.", resolution_choices, nullptr, parse_resolution, apply_resolution },
     { "frame_rate", "Frame Rate", "Frame rate limit. 30 uses the console's original pacing.", frame_rate_choices, "unlimited", parse_frame_rate, apply_frame_rate },
     { "anti_aliasing", "Anti-Aliasing / Upscaling", "SMAA, AMD FSR, or NVIDIA DLSS / DLAA anti-aliasing and upscaling.", aa_choices, "on", parse_aa, apply_aa },
-    { "rcas_sharpness", "RCAS Sharpness", "Robust Contrast-Adaptive Sharpening strength (0% disables RCAS).", fsr_sharpness_choices, "0", parse_fsr_sharpness, apply_fsr_sharpness },
+    { "rcas_sharpness", "RCAS Sharpness", "Robust Contrast-Adaptive Sharpening for the FSR and DLSS modes (0% disables it).", fsr_sharpness_choices, "0", parse_fsr_sharpness, apply_fsr_sharpness },
     { "motion_blur", "Motion Blur", "Blur from camera and object motion.", switch_choices, "on", nullptr, apply_motion_blur },
     { "depth_of_field", "Depth of Field", "Blur outside the camera's focus, mainly in cutscenes.", switch_choices, "on", nullptr, apply_depth_of_field },
     { "bloom", "Bloom", "Glow around bright lights.", switch_choices, "on", nullptr, apply_bloom },
@@ -570,10 +560,11 @@ constexpr uint32_t row_display = option_row("display");
 constexpr uint32_t row_frame_rate = option_row("frame_rate");
 constexpr uint32_t row_language = option_row("language");
 constexpr uint32_t row_cheats = option_row("god_mode");
+constexpr uint32_t row_auto_qte = option_row("auto_qte");
 constexpr uint32_t row_mouse = option_row("mouse_sensitivity");
 static_assert(row_display < std::size(k_options) && row_frame_rate < std::size(k_options) &&
               row_language < std::size(k_options) && row_cheats < std::size(k_options) &&
-              row_mouse < std::size(k_options));
+              row_auto_qte < std::size(k_options) && row_mouse < std::size(k_options));
 
 const char* const k_action_keys[PAD_ACTION_COUNT] = {
     "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select",
@@ -706,10 +697,7 @@ void load()
         }
         if (!known) g_foreign.push_back(whole);
     }
-    if (legacy_perfect_qte) {
-        for (uint32_t r = 0; r < k_rows; r++)
-            if (!std::strcmp(k_options[r].key, "auto_qte") && g_saved[r].empty()) g_saved[r] = "on";
-    }
+    if (legacy_perfect_qte && g_saved[row_auto_qte].empty()) g_saved[row_auto_qte] = "on";
 }
 
 std::optional<uint32_t> selected(uint32_t row, const Choices& list)
@@ -1044,11 +1032,16 @@ int face_layout()
     return type < k_key_config_types ? (int)type : 0;
 }
 
+uint64_t now_ms()
+{
+    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 int ui_context()
 {
     static std::atomic<uint64_t> cached{ 0 };
-    const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const uint64_t now = now_ms();
     const uint64_t prev = cached.load(std::memory_order_relaxed);
     if (prev && now - (prev >> 8) < 8u) return (int)(prev & 0xFFu);
 
@@ -1099,6 +1092,26 @@ std::string start_text(std::string text)
     return text;
 }
 
+struct SavedArgs {
+    ppu_context* ctx;
+    uint64_t gpr[8];
+    double fpr[5];
+    uint64_t lr;
+
+    explicit SavedArgs(ppu_context* c) : ctx(c), lr(c->lr)
+    {
+        std::copy_n(&c->gpr[3], 8, gpr);
+        std::copy_n(&c->fpr[1], 5, fpr);
+    }
+
+    ~SavedArgs()
+    {
+        std::copy_n(gpr, 8, &ctx->gpr[3]);
+        std::copy_n(fpr, 5, &ctx->fpr[1]);
+        ctx->lr = lr;
+    }
+};
+
 void refresh_gfx_viewports(ppu_context* ctx)
 {
     const uint32_t engine = vm_read32(k_gfx_engine);
@@ -1106,67 +1119,55 @@ void refresh_gfx_viewports(ppu_context* ctx)
     const uint32_t data = vm_read32(engine + 0x14u);
     const uint32_t count = vm_read32(engine + 0x18u);
     if (!data || !count || count > 64u) return;
-    uint64_t saved_gpr[8];
-    double saved_fpr[5];
-    std::copy_n(&ctx->gpr[3], 8, saved_gpr);
-    std::copy_n(&ctx->fpr[1], 5, saved_fpr);
-    const uint64_t saved_lr = ctx->lr;
-    {
-        const GuestFrame frame(ctx, 0xC0u);
-        const uint32_t vp = frame.base + 0x70u;
-        for (uint32_t i = 0; i < count; i++) {
-            const uint32_t movie = vm_read32(data + i * 4u);
-            const uint32_t view = movie ? vm_read32(movie + 0x34u) : 0u;
-            const uint32_t vtbl = view ? vm_read32(view) : 0u;
-            if (!vtbl) continue;
-            ctx->gpr[3] = view;
-            ctx->gpr[4] = vp;
-            guest_call(ctx, vm_read32(vtbl + k_gfx_get_viewport));
-            ctx->gpr[3] = view;
-            ctx->gpr[4] = vp;
-            guest_call(ctx, vm_read32(vtbl + k_gfx_set_viewport));
-        }
+    const SavedArgs saved(ctx);
+    const GuestFrame frame(ctx, 0xC0u);
+    const uint32_t vp = frame.base + 0x70u;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t movie = vm_read32(data + i * 4u);
+        const uint32_t view = movie ? vm_read32(movie + 0x34u) : 0u;
+        const uint32_t vtbl = view ? vm_read32(view) : 0u;
+        if (!vtbl) continue;
+        ctx->gpr[3] = view;
+        ctx->gpr[4] = vp;
+        guest_call(ctx, vm_read32(vtbl + k_gfx_get_viewport));
+        ctx->gpr[3] = view;
+        ctx->gpr[4] = vp;
+        guest_call(ctx, vm_read32(vtbl + k_gfx_set_viewport));
     }
-    std::copy_n(saved_gpr, 8, &ctx->gpr[3]);
-    std::copy_n(saved_fpr, 5, &ctx->fpr[1]);
-    ctx->lr = saved_lr;
+}
+
+void refresh_gfx_viewports_if_dirty(ppu_context* ctx)
+{
+    if (__builtin_expect(g_gfx_aspect_dirty.exchange(false, std::memory_order_acq_rel), 0))
+        refresh_gfx_viewports(ctx);
 }
 
 void set_gcm_viewport_scale(ppu_context* ctx, float scale_x, float scale_y)
 {
     const uint32_t gcm = vm_read32(k_gcm_ctx_ptr);
     if (!gcm) return;
-    uint64_t saved_gpr[8];
-    double saved_fpr[5];
-    std::copy_n(&ctx->gpr[3], 8, saved_gpr);
-    std::copy_n(&ctx->fpr[1], 5, saved_fpr);
-    const uint64_t saved_lr = ctx->lr;
-    {
-        const GuestFrame frame(ctx, 0xB0u);
-        const uint32_t sc = frame.base + 0x80u;
-        const uint32_t of = frame.base + 0x90u;
-        vm_write_f32(sc + 0x00u, scale_x);
-        vm_write_f32(sc + 0x04u, scale_y);
-        vm_write_f32(sc + 0x08u, 1.f);
-        vm_write_f32(sc + 0x0Cu, 0.f);
-        vm_write_f32(of + 0x00u, 640.f);
-        vm_write_f32(of + 0x04u, 360.f);
-        vm_write_f32(of + 0x08u, 0.f);
-        vm_write_f32(of + 0x0Cu, 0.f);
-        vm_write64(frame.base + 0x70u, of);
-        ctx->gpr[3] = gcm;
-        ctx->gpr[4] = 0;
-        ctx->gpr[5] = 0;
-        ctx->gpr[6] = 1280;
-        ctx->gpr[7] = 720;
-        ctx->gpr[10] = sc;
-        ctx->fpr[1] = 0.0;
-        ctx->fpr[2] = 1.0;
-        run(func_00CF1D34, ctx);
-    }
-    std::copy_n(saved_gpr, 8, &ctx->gpr[3]);
-    std::copy_n(saved_fpr, 5, &ctx->fpr[1]);
-    ctx->lr = saved_lr;
+    const SavedArgs saved(ctx);
+    const GuestFrame frame(ctx, 0xB0u);
+    const uint32_t sc = frame.base + 0x80u;
+    const uint32_t of = frame.base + 0x90u;
+    vm_write_f32(sc + 0x00u, scale_x);
+    vm_write_f32(sc + 0x04u, scale_y);
+    vm_write_f32(sc + 0x08u, 1.f);
+    vm_write_f32(sc + 0x0Cu, 0.f);
+    vm_write_f32(of + 0x00u, 640.f);
+    vm_write_f32(of + 0x04u, 360.f);
+    vm_write_f32(of + 0x08u, 0.f);
+    vm_write_f32(of + 0x0Cu, 0.f);
+    vm_write64(frame.base + 0x70u, of);
+    ctx->gpr[3] = gcm;
+    ctx->gpr[4] = 0;
+    ctx->gpr[5] = 0;
+    ctx->gpr[6] = 1280;
+    ctx->gpr[7] = 720;
+    ctx->gpr[10] = sc;
+    ctx->fpr[1] = 0.0;
+    ctx->fpr[2] = 1.0;
+    run(func_00CF1D34, ctx);
 }
 
 bool external_call(ppu_context* ctx)
@@ -1190,10 +1191,10 @@ bool external_call(ppu_context* ctx)
     else if (!std::strncmp(op, "Get", 3)) reply_number(ctx, current(std::strtoul(op + 3, nullptr, 10) % k_all_rows));
     else if (!std::strncmp(op, "Set", 3)) {
         set(std::strtoul(op + 3, nullptr, 10), (uint32_t)first);
-        if (g_gfx_aspect_dirty.exchange(false, std::memory_order_acq_rel)) refresh_gfx_viewports(ctx);
+        refresh_gfx_viewports_if_dirty(ctx);
     } else if (!std::strcmp(op, "Default")) {
         reset(page);
-        if (g_gfx_aspect_dirty.exchange(false, std::memory_order_acq_rel)) refresh_gfx_viewports(ctx);
+        refresh_gfx_viewports_if_dirty(ctx);
     } else if (!std::strcmp(op, "Decide")) reply_number(ctx, decide(row));
     else if (!std::strcmp(op, "Capture")) reply_number(ctx, capture(first != 0));
     else if (!std::strcmp(op, "Prompt")) first ? remember(g_prompt, movie_player(ctx)) : g_prompt.store(0, std::memory_order_relaxed);
@@ -1292,17 +1293,13 @@ void pc_options_link(uint32_t function, const std::string& path)
         uint32_t s = (function * 0x9E3779B1u) >> 26;
         for (uint32_t n = 0; n < 64u; ++n, s = (s + 1u) & 63u) {
             const uint64_t cur = g_pc_options_hooks[s].load(std::memory_order_relaxed);
-            if ((uint32_t)(cur >> 32) == function) {
-                g_pc_options_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
-                break;
-            }
+            if (cur && (uint32_t)(cur >> 32) != function) continue;
             if (!cur) {
-                if (used < 63u) {
-                    ++used;
-                    g_pc_options_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
-                }
-                break;
+                if (used >= 63u) break;
+                ++used;
             }
+            g_pc_options_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
+            break;
         }
         return;
     }
@@ -1319,10 +1316,8 @@ uint32_t pc_options_call_hook(uint32_t hook, uint32_t self)
     const uint8_t command = m_command.byte(self);
     if (m_judging.flag(self) && command >= k_left_rotation_first && command <= k_left_rotation_last) {
         note_stick_rotation();
-        const uint64_t now_ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
         g_spin_cmd.store(command, std::memory_order_relaxed);
-        g_spin_ms.store(now_ms, std::memory_order_relaxed);
+        g_spin_ms.store(now_ms(), std::memory_order_relaxed);
     }
     return 0;
 }
@@ -1355,12 +1350,11 @@ uint32_t pc_options_stick_lit()
     uint32_t lit = g_stick_lit.load(std::memory_order_relaxed) & ~k_start_judged;
     uint64_t spin_ms = g_spin_ms.load(std::memory_order_relaxed);
     if (spin_ms) {
-        const uint64_t now_ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (now_ms - spin_ms < 150u) {
+        const uint64_t now = now_ms();
+        if (now - spin_ms < 150u) {
             constexpr uint32_t k_cw[4]  = { 1u, 8u, 4u, 2u };
             constexpr uint32_t k_ccw[4] = { 1u, 2u, 4u, 8u };
-            const uint32_t phase = (uint32_t)((now_ms / 140u) & 3u);
+            const uint32_t phase = (uint32_t)((now / 140u) & 3u);
             const uint8_t cmd = g_spin_cmd.load(std::memory_order_relaxed);
             lit = (lit & ~0xFu) | ((cmd & 1u) ? k_ccw[phase] : k_cw[phase]);
         } else {
@@ -1456,7 +1450,8 @@ void func_01472450(ppu_context* ctx)
 }
 
 extern void func_010ED3A0_lifted(ppu_context* ctx);
-
+extern void func_001333A0_lifted(ppu_context* ctx);
+extern void func_00133BD0_lifted(ppu_context* ctx);
 namespace {
 
 struct captured_view {
@@ -1490,7 +1485,10 @@ struct upscale_state {
     float vel_coeff_x = 0.f;
     float vel_coeff_y = 0.f;
     std::deque<captured_view> queue;
+    captured_view last;
     std::chrono::steady_clock::time_point last_time{};
+    bool early_sent = false;
+    rsx_vk_upscale_frame early_frame{};
 } g_up;
 
 void flush_guest_gcm()
@@ -1505,6 +1503,42 @@ void flush_guest_gcm()
     }
 }
 
+void clear_filter_target(ppu_context* ctx, uint32_t target)
+{
+    const SavedArgs saved(ctx);
+    const GuestFrame frame(ctx, 0x90u);
+    const uint32_t black = frame.base + 0x70u;
+    for (uint32_t i = 0; i < 4u; i++) vm_write32(black + i * 4u, 0u);
+    for (int half = 0; half < 2; half++) {
+        ctx->gpr[3] = k_scene_render_targets;
+        ctx->gpr[4] = target;
+        run(func_00689108, ctx);
+        ctx->gpr[3] = 1u;
+        ctx->gpr[4] = black;
+        ctx->gpr[5] = 0u;
+        ctx->fpr[1] = 1.0;
+        ctx->gpr[7] = 0u;
+        ctx->gpr[8] = 0u;
+        run(func_00875D68, ctx);
+        ctx->gpr[3] = k_scene_render_targets;
+        ctx->gpr[4] = target;
+        run(func_006891B8, ctx);
+    }
+}
+
+}
+
+void func_001333A0(ppu_context* ctx)
+{
+    clear_filter_target(ctx, (uint32_t)ctx->gpr[6]);
+    run(func_001333A0_lifted, ctx);
+}
+
+void func_00133BD0(ppu_context* ctx)
+{
+    clear_filter_target(ctx, 1u);
+    clear_filter_target(ctx, 2u);
+    run(func_00133BD0_lifted, ctx);
 }
 
 void func_00214910(ppu_context* ctx)
@@ -1530,6 +1564,9 @@ void func_010ED3A0(ppu_context* ctx)
     if (suppress_mb) vm_write32(proxy + k_proxy_motion_blur, orig_mb);
 }
 
+bool read_main_view(uint32_t sr, float cur_view[16], bool& prev_transforms_reset);
+void submit_upscale(const float cur_view[16], bool prev_transforms_reset, bool early);
+
 void func_006AC518(ppu_context* ctx)
 {
     const bool mb = g_motion_blur.load(std::memory_order_relaxed);
@@ -1545,8 +1582,10 @@ void func_006AC518(ppu_context* ctx)
     const uint32_t count = sr ? std::min(vm_read32(sr + 0x5Cu), 4u) : 0u;
     struct saved_vel { uint32_t view, fam, vs, mv, ts; } saved[4]{};
     uint32_t nsaved = 0;
-    float vel_max = 1.f, vel_scale = 1.f, time_scale = 1.f, aspect = 9.f / 16.f;
-    bool have_view = false;
+    float aspect = 9.f / 16.f;
+    float cur_view[16]{};
+    bool prev_transforms_reset = false;
+    const bool main_view = dpg == 1u && read_main_view(sr, cur_view, prev_transforms_reset);
     if (dpg == 1u) {
         for (uint32_t i = 0; i < count && views; ++i) {
             const uint32_t v = views + i * 0x10A0u;
@@ -1555,39 +1594,36 @@ void func_006AC518(ppu_context* ctx)
             if (!fam) continue;
             const float sx = vm_read_f32(v + 0x38u), sy = vm_read_f32(v + 0x3Cu);
             if (sx < 1024.f || sy < 576.f) continue;
-            if (!have_view) {
-                aspect = sy / sx;
-                vel_scale = mb ? vm_read_f32(v + 0x100Cu) : 1.f;
-                vel_max = mb ? vm_read_f32(v + 0x1010u) : 8.f;
-                time_scale = mb ? vm_read_f32(fam + 0x238u) : 1.f;
-                have_view = true;
-            }
-            if (!mb) {
-                saved[nsaved++] = { v, fam, vm_read32(v + 0x100Cu), vm_read32(v + 0x1010u), vm_read32(fam + 0x238u) };
-                vm_write_f32(v + 0x100Cu, 1.f);
-                vm_write_f32(v + 0x1010u, 8.f);
-                vm_write_f32(fam + 0x238u, 1.f);
-            }
+            if (!nsaved) aspect = sy / sx;
+            saved[nsaved++] = { v, fam, vm_read32(v + 0x100Cu), vm_read32(v + 0x1010u), vm_read32(fam + 0x238u) };
+            vm_write_f32(v + 0x100Cu, 1.f);
+            vm_write_f32(v + 0x1010u, 8.f);
+            vm_write_f32(fam + 0x238u, 1.f);
         }
     }
+    // The game's motion blur clamps object velocity to a few pixels per frame. The upscaler gets a wide-range pass;
+    // with motion blur on, the pass is drawn again with the game's own range for its blur.
     run(func_006AC518_lifted, ctx);
     for (uint32_t i = 0; i < nsaved; ++i) {
         vm_write32(saved[i].view + 0x100Cu, saved[i].vs);
         vm_write32(saved[i].view + 0x1010u, saved[i].mv);
         vm_write32(saved[i].fam + 0x238u, saved[i].ts);
     }
-    if (dpg == 1u && have_view && std::fabs(time_scale * vel_scale) > 1e-5f && vel_max > 1e-5f) {
-        flush_guest_gcm();
-        rsx_vk_upscale_capture_velocity();
-        const float cx = -2.f * (vel_max * 0.0125f) / (time_scale * vel_scale);
-        const float cy = cx / aspect;
+    if (!nsaved) return;
+    flush_guest_gcm();
+    rsx_vk_upscale_capture_velocity(mb ? 1 : 0);
+    {
+        const float cx = -2.f * (8.f * 0.0125f);
         std::lock_guard<std::mutex> hold(g_up.lock);
         g_up.vel_coeff_x = cx;
-        g_up.vel_coeff_y = cy;
+        g_up.vel_coeff_y = cx / aspect;
         g_up.vel_valid = true;
     }
+    if (mb) run(func_006AC518_lifted, ctx);
+    // Upscale the lit scene here, before motion blur, depth of field, bloom and tone mapping, which then run at
+    // output resolution on the upscaled image.
+    if (main_view) submit_upscale(cur_view, prev_transforms_reset, true);
 }
-
 extern void func_00661DA8_lifted(ppu_context* ctx);
 extern void func_00662E70_lifted(ppu_context* ctx);
 extern void func_006784C4_lifted(ppu_context* ctx);
@@ -1647,8 +1683,7 @@ bool mat4_invert_f64(const float in[16], float out[16])
 
 static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
 {
-    if (__builtin_expect(g_gfx_aspect_dirty.exchange(false, std::memory_order_acq_rel), 0))
-        refresh_gfx_viewports(ctx);
+    refresh_gfx_viewports_if_dirty(ctx);
     const float aspect = g_aspect.load(std::memory_order_relaxed);
     const uint32_t up_mode = (uint32_t)rsx_vk_upscaler_active();
     uint32_t proj_ea = 0, orig_m00 = 0, orig_m11 = 0, orig_m20 = 0, orig_m21 = 0;
@@ -1659,11 +1694,10 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
         proj_ea = vm_read32((uint32_t)ctx->gpr[1] + 0xACu);
         if (proj_ea && vm_read_f32(proj_ea + 0x2Cu) != 0.f && vm_read_f32(proj_ea + 0x3Cu) == 0.f) {
             if (aspect != 1.f) {
-                const Expansion ex = expansion(aspect);
                 orig_m00 = vm_read32(proj_ea);
                 orig_m11 = vm_read32(proj_ea + 0x14u);
-                vm_write_f32(proj_ea, from_bits(orig_m00) / ex.x);
-                vm_write_f32(proj_ea + 0x14u, from_bits(orig_m11) / ex.y);
+                vm_write_f32(proj_ea, from_bits(orig_m00) / std::max(aspect, 1.f));
+                vm_write_f32(proj_ea + 0x14u, from_bits(orig_m11) / std::max(1.f / aspect, 1.f));
                 patched = true;
             }
             if (up_mode != RSX_VK_UPSCALE_OFF && sx >= 1024.f && sy >= 576.f &&
@@ -1685,8 +1719,7 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
                             float jx = 0.f, jy = 0.f;
                             {
                                 std::lock_guard<std::mutex> hold(g_up.lock);
-                                const uint32_t fi = g_up.frame_index++;
-                                rsx_vk_upscale_jitter((int)up_mode, rw, dw, fi, &jx, &jy);
+                                if (rsx_vk_upscale_next()) rsx_vk_upscale_jitter((int)up_mode, rw, dw, g_up.frame_index++, &jx, &jy);
                                 captured_view cv{};
                                 cv.mode = up_mode;
                                 cv.render_w = rw;
@@ -1710,11 +1743,13 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
                                 if (g_up.queue.size() >= 6u) g_up.queue.pop_front();
                                 g_up.queue.push_back(cv);
                             }
-                            orig_m20 = vm_read32(proj_ea + 0x20u);
-                            orig_m21 = vm_read32(proj_ea + 0x24u);
-                            vm_write_f32(proj_ea + 0x20u, from_bits(orig_m20) + (2.f * jx) / (float)rw);
-                            vm_write_f32(proj_ea + 0x24u, from_bits(orig_m21) + (-2.f * jy) / (float)rh);
-                            jittered = true;
+                            if (jx != 0.f || jy != 0.f) {
+                                orig_m20 = vm_read32(proj_ea + 0x20u);
+                                orig_m21 = vm_read32(proj_ea + 0x24u);
+                                vm_write_f32(proj_ea + 0x20u, from_bits(orig_m20) + (2.f * jx) / (float)rw);
+                                vm_write_f32(proj_ea + 0x24u, from_bits(orig_m21) + (-2.f * jy) / (float)rh);
+                                jittered = true;
+                            }
                         }
                     }
                 }
@@ -1735,56 +1770,64 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
 void func_00661DA8(ppu_context* ctx) { widen_scene_view(ctx, func_00661DA8_lifted); }
 void func_00662E70(ppu_context* ctx) { widen_scene_view(ctx, func_00662E70_lifted); }
 
-void func_006784C4(ppu_context* ctx)
+bool read_main_view(uint32_t sr, float cur_view[16], bool& prev_transforms_reset)
 {
-    const uint32_t sr = (uint32_t)ctx->gpr[3];
-    bool main_view = false;
-    float cur_view[16]{};
-    if (sr) {
-        const uint32_t views = vm_read32(sr + 0x58u);
-        const uint32_t count = vm_read32(sr + 0x5Cu);
-        if (views && count) {
-            const float sx = vm_read_f32(views + 0x38u), sy = vm_read_f32(views + 0x3Cu);
-            main_view = sx >= 1024.f && sy >= 576.f;
-            if (main_view) {
-                for (uint32_t i = 0; i < 16u; ++i)
-                    cur_view[i] = vm_read_f32(views + 0x60u + i * 4u);
-            }
-        }
-    }
-    run(func_006784C4_lifted, ctx);
-    if (!main_view) return;
+    prev_transforms_reset = false;
+    if (!sr) return false;
+    const uint32_t views = vm_read32(sr + 0x58u);
+    const uint32_t count = vm_read32(sr + 0x5Cu);
+    if (!views || !count) return false;
+    const float sx = vm_read_f32(views + 0x38u), sy = vm_read_f32(views + 0x3Cu);
+    if (sx < 1024.f || sy < 576.f) return false;
+    for (uint32_t i = 0; i < 16u; ++i)
+        cur_view[i] = vm_read_f32(views + 0x60u + i * 4u);
+    prev_transforms_reset = true;
+    for (uint32_t i = 0; i < 48u && prev_transforms_reset; i += 4u)
+        prev_transforms_reset = vm_read32(views + 0xF40u + i) == vm_read32(views + 0x1D0u + i);
+    return true;
+}
+
+void submit_upscale(const float cur_view[16], bool prev_transforms_reset, bool early)
+{
     const uint32_t up_mode = (uint32_t)rsx_vk_upscaler_active();
     if (up_mode == RSX_VK_UPSCALE_OFF) {
         std::lock_guard<std::mutex> hold(g_up.lock);
         g_up.queue.clear();
         g_up.has_prev = false;
         g_up.vel_valid = false;
+        g_up.early_sent = false;
         return;
     }
     rsx_vk_upscale_frame frame{};
     {
         std::lock_guard<std::mutex> hold(g_up.lock);
-        if (g_up.queue.empty()) return;
-        size_t match = g_up.queue.size();
-        for (size_t i = 0; i < g_up.queue.size(); ++i) {
-            if (std::memcmp(g_up.queue[i].view, cur_view, sizeof cur_view) == 0) {
-                match = i;
-                break;
+        const bool stale = g_up.queue.empty();
+        if (stale && !g_up.has_prev) return;
+        captured_view cv = g_up.last;
+        if (stale) {
+            cv.jx = 0.f;
+            cv.jy = 0.f;
+        } else {
+            size_t match = g_up.queue.size();
+            for (size_t i = 0; i < g_up.queue.size(); ++i) {
+                if (std::memcmp(g_up.queue[i].view, cur_view, sizeof g_up.queue[i].view) == 0) {
+                    match = i;
+                    break;
+                }
             }
+            if (match < g_up.queue.size()) {
+                for (size_t i = 0; i < match; ++i) g_up.queue.pop_front();
+            }
+            cv = g_up.queue.front();
+            g_up.queue.pop_front();
         }
-        if (match < g_up.queue.size()) {
-            for (size_t i = 0; i < match; ++i) g_up.queue.pop_front();
-        }
-        const captured_view cv = g_up.queue.front();
-        g_up.queue.pop_front();
         const auto now = std::chrono::steady_clock::now();
         float raw_dt_ms = 16.6667f;
         if (g_up.last_time.time_since_epoch().count() != 0)
             raw_dt_ms = std::chrono::duration<float, std::milli>(now - g_up.last_time).count();
         const float dt_ms = std::clamp(raw_dt_ms, 1.f, 250.f);
         g_up.last_time = now;
-        int reset = (!g_up.has_prev || g_up.prev_mode != cv.mode || g_up.prev_mode != up_mode || raw_dt_ms > 150.f) ? 1 : 0;
+        int reset = (stale || prev_transforms_reset || !g_up.has_prev || g_up.prev_mode != cv.mode || g_up.prev_mode != up_mode || raw_dt_ms > 150.f) ? 1 : 0;
         if (!reset) {
             const float dot = cv.fwd[0] * g_up.prev_fwd[0] + cv.fwd[1] * g_up.prev_fwd[1] + cv.fwd[2] * g_up.prev_fwd[2];
             const float dx = cv.pos[0] - g_up.prev_pos[0];
@@ -1801,12 +1844,12 @@ void func_006784C4(ppu_context* ctx)
         frame.far_clip = cv.far_clip;
         frame.fov_y = cv.fov_y;
         frame.dt_ms = dt_ms;
-        frame.sharpness = (float)g_fsr_sharpness.load(std::memory_order_relaxed) * 0.01f;
         frame.vel_scale_x = g_up.vel_valid ? g_up.vel_coeff_x * (float)cv.render_w : 0.f;
         frame.vel_scale_y = g_up.vel_valid ? g_up.vel_coeff_y * (float)cv.render_h : 0.f;
         frame.prev_jitter_x = reset ? cv.jx : g_up.prev_jx;
         frame.prev_jitter_y = reset ? cv.jy : g_up.prev_jy;
         frame.reset = reset;
+        frame.hdr = early ? 1 : 0;
         g_up.vel_valid = false;
         g_up.prev_jx = cv.jx;
         g_up.prev_jy = cv.jy;
@@ -1815,18 +1858,47 @@ void func_006784C4(ppu_context* ctx)
         std::memcpy(g_up.prev_fwd, cv.fwd, sizeof g_up.prev_fwd);
         std::memcpy(g_up.prev_pos, cv.pos, sizeof g_up.prev_pos);
         g_up.prev_mode = up_mode;
+        g_up.last = cv;
         g_up.has_prev = true;
+    }
+    {
+        std::lock_guard<std::mutex> hold(g_up.lock);
+        g_up.early_sent = early;
+        if (early) g_up.early_frame = frame;
     }
     flush_guest_gcm();
     rsx_vk_upscale_trigger(&frame);
 }
 
+void func_006784C4(ppu_context* ctx)
+{
+    float cur_view[16]{};
+    bool prev_transforms_reset = false;
+    const bool main_view = read_main_view((uint32_t)ctx->gpr[3], cur_view, prev_transforms_reset);
+    run(func_006784C4_lifted, ctx);
+    if (!main_view) return;
+    rsx_vk_upscale_frame fallback{};
+    {
+        std::lock_guard<std::mutex> hold(g_up.lock);
+        if (std::exchange(g_up.early_sent, false)) {
+            fallback = g_up.early_frame;
+            fallback.hdr = 0;
+            fallback.reset = 1;
+        }
+    }
+    if (fallback.dt_ms > 0.f) {
+        // Ignored by the renderer when the frame was already upscaled before post-processing.
+        flush_guest_gcm();
+        rsx_vk_upscale_trigger(&fallback);
+        return;
+    }
+    submit_upscale(cur_view, prev_transforms_reset, false);
+}
 extern void func_00D71F04_lifted(ppu_context* ctx);
 
 void func_00D71F04(ppu_context* ctx)
 {
-    if (__builtin_expect(g_gfx_aspect_dirty.exchange(false, std::memory_order_acq_rel), 0))
-        refresh_gfx_viewports(ctx);
+    refresh_gfx_viewports_if_dirty(ctx);
     const float aspect = g_aspect.load(std::memory_order_relaxed);
     const uint32_t vp = (uint32_t)ctx->gpr[4];
     uint32_t orig_ar = 0;

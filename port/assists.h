@@ -19,7 +19,6 @@ enum AssistFlag : uint32_t {
 };
 
 enum AssistAction : uint32_t {
-    ASSIST_ACT_NONE = 0,
     ASSIST_ACT_POST = 1u << 0,
     ASSIST_ACT_SKIP = 1u << 1,
 };
@@ -34,7 +33,7 @@ void assists_sync_casual();
 void assists_link(uint32_t function, const std::string& path);
 
 uint32_t assists_pre_hook(uint32_t hk, uint32_t self, uint32_t function, uint32_t locals, uint32_t result);
-void assists_post_slow(uint32_t token, uint32_t self, uint32_t function, uint32_t locals, uint32_t result);
+void assists_post_slow(uint32_t token, uint32_t self, uint32_t result);
 
 static inline uint32_t assists_pre(uint32_t self, uint32_t function, uint32_t locals, uint32_t result)
 {
@@ -54,5 +53,5 @@ static inline uint32_t assists_pre(uint32_t self, uint32_t function, uint32_t lo
 static inline void assists_post(uint32_t token, uint32_t self, uint32_t function, uint32_t locals, uint32_t result)
 {
     if (__builtin_expect((token & ASSIST_ACT_POST) != 0, 0))
-        assists_post_slow(token, self, function, locals, result);
+        assists_post_slow(token, self, result);
 }

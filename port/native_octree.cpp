@@ -60,19 +60,14 @@ struct OctreeBase {
     void w32(uint32_t a, uint32_t value) { vm_write32_mm(&m, a, value); }
     void fast_w32(uint32_t a, uint32_t value) { vm_fast_write32(m, a, value); }
 
-    __m128 vec4(uint32_t a) const
-    {
-        if (__builtin_expect(vm_mm_ok(&m, a, 16), 1))
-            return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(m.vb + a)), bswap32_mask()));
-        return _mm_castsi128_ps(_mm_setr_epi32((int)r32(a), (int)r32(a + 4), (int)r32(a + 8), (int)r32(a + 12)));
-    }
-
     __m128i vec4i(uint32_t a) const
     {
         if (__builtin_expect(vm_mm_ok(&m, a, 16), 1))
             return _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(m.vb + a)), bswap32_mask());
         return _mm_setr_epi32((int)r32(a), (int)r32(a + 4), (int)r32(a + 8), (int)r32(a + 12));
     }
+
+    __m128 vec4(uint32_t a) const { return _mm_castsi128_ps(vec4i(a)); }
 
     __m128 vec3(uint32_t a) const
     {
@@ -89,6 +84,16 @@ struct OctreeBase {
     }
 
     void touch(uint32_t a) const { _mm_prefetch((const char*)m.vb + a, _MM_HINT_T0); }
+
+    uint32_t list_entry(uint32_t list, bool list_fast, int32_t i) const
+    {
+        if (__builtin_expect(list_fast, 1)) {
+            uint32_t p;
+            memcpy(&p, m.vb + list + 4u * (uint32_t)i, 4);
+            return __builtin_bswap32(p);
+        }
+        return fast32(list + 4u * (uint32_t)i);
+    }
 
     bool claim_prim_tag(uint32_t prim, uint32_t tag, uint32_t tag_be)
     {
@@ -322,7 +327,9 @@ struct Search : OctreeBase {
     }
 };
 
-void search(ppu_context* ctx)
+}
+
+void func_0044C160(ppu_context* ctx)
 {
     const ppu_mm m = ppu_mm_take();
     const uint32_t octree = (uint32_t)ctx->gpr[3], stack = (uint32_t)ctx->gpr[4], point = (uint32_t)ctx->gpr[5];
@@ -358,13 +365,6 @@ void search(ppu_context* ctx)
     ctx->gpr[1] = sp;
     ctx->lr = lr;
     ctx->gpr[3] = vm_read32_mm(&m, octree + 0xC);
-}
-
-}
-
-void func_0044C160(ppu_context* ctx)
-{
-    search(ctx);
 }
 
 namespace {
@@ -485,14 +485,7 @@ struct LineSearch : OctreeBase {
                 touch(p + 0x4C);
                 touch(p + 0x5C);
             }
-            uint32_t prim;
-            if (__builtin_expect(list_fast, 1)) {
-                memcpy(&prim, m.vb + list + 4u * (uint32_t)i, 4);
-                prim = __builtin_bswap32(prim);
-            } else {
-                prim = fast32(list + 4u * (uint32_t)i);
-            }
-            if (test_prim(prim)) return true;
+            if (test_prim(list_entry(list, list_fast, i))) return true;
             if (__builtin_expect(called, 0)) {
                 called = false;
                 head = fast64(n);
@@ -689,16 +682,7 @@ struct SingleLineSearch : OctreeBase {
         uint32_t kids = fast32(n + 0xC);
         bool list_fast = count > 0 && vm_mm_ok(&m, list, 4u * (uint32_t)count);
         const int32_t pref = count < 6 ? count : 6;
-        for (int32_t i = 0; i < pref; i++) {
-            uint32_t p;
-            if (__builtin_expect(list_fast, 1)) {
-                memcpy(&p, m.vb + list + 4u * (uint32_t)i, 4);
-                p = __builtin_bswap32(p);
-            } else {
-                p = fast32(list + 4u * (uint32_t)i);
-            }
-            touch(p + 0x58);
-        }
+        for (int32_t i = 0; i < pref; i++) touch(list_entry(list, list_fast, i) + 0x58);
 
         __m128 tm{};
         uint32_t oct = 8;
@@ -725,14 +709,7 @@ struct SingleLineSearch : OctreeBase {
         }
 
         for (int32_t i = 0; i < count; i++) {
-            uint32_t prim;
-            if (__builtin_expect(list_fast, 1)) {
-                memcpy(&prim, m.vb + list + 4u * (uint32_t)i, 4);
-                prim = __builtin_bswap32(prim);
-            } else {
-                prim = fast32(list + 4u * (uint32_t)i);
-            }
-            if (test_prim(prim, best_t)) return true;
+            if (test_prim(list_entry(list, list_fast, i), best_t)) return true;
             if (__builtin_expect(called, 0)) {
                 called = false;
                 head = fast64(n);
@@ -995,7 +972,6 @@ void func_005B0EB0(ppu_context* ctx)
     float nx_hit = 0.0f, ny_hit = 0.0f, nz_hit = 0.0f;
     constexpr double k_eps = 1e-8;
     const uint32_t planes = vm_read32_mm(&m, self + 0x3C);
-    const __m128i shuf = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
     const __m256i shuf2 = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12,
                                            3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
     auto step_plane = [&](const float pl[4]) -> bool {
@@ -1012,6 +988,9 @@ void func_005B0EB0(ppu_context* ctx)
             nz_hit = pl[2];
         }
         return !(t1 < 0.0f || t1 < t0);
+    };
+    auto read_plane = [&](uint32_t p, float pl[4]) {
+        for (int k = 0; k < 4; ++k) pl[k] = from_bits(vm_read32_mm(&m, p + 4u * (uint32_t)k));
     };
     const __m128 vsx = _mm_set1_ps(sx), vsy = _mm_set1_ps(sy), vsz = _mm_set1_ps(sz);
     const __m128 vdx = _mm_set1_ps(dx), vdy = _mm_set1_ps(dy), vdz = _mm_set1_ps(dz);
@@ -1072,9 +1051,8 @@ void func_005B0EB0(ppu_context* ctx)
             continue;
         }
         for (int k = 0; k < 4; ++k) {
-            const uint32_t pk = p + 16u * (uint32_t)k;
-            const float q[4] = {from_bits(vm_read32_mm(&m, pk)), from_bits(vm_read32_mm(&m, pk + 4)),
-                                from_bits(vm_read32_mm(&m, pk + 8)), from_bits(vm_read32_mm(&m, pk + 12))};
+            float q[4];
+            read_plane(p + 16u * (uint32_t)k, q);
             if (!step_plane(q)) {
                 ctx->gpr[3] = 1;
                 return;
@@ -1093,9 +1071,8 @@ void func_005B0EB0(ppu_context* ctx)
             continue;
         }
         for (int k = 0; k < 2; ++k) {
-            const uint32_t pk = p + 16u * (uint32_t)k;
-            const float q[4] = {from_bits(vm_read32_mm(&m, pk)), from_bits(vm_read32_mm(&m, pk + 4)),
-                                from_bits(vm_read32_mm(&m, pk + 8)), from_bits(vm_read32_mm(&m, pk + 12))};
+            float q[4];
+            read_plane(p + 16u * (uint32_t)k, q);
             if (!step_plane(q)) {
                 ctx->gpr[3] = 1;
                 return;
@@ -1105,14 +1082,10 @@ void func_005B0EB0(ppu_context* ctx)
     if (i < num_planes) {
         const uint32_t p = planes + 16u * (uint32_t)i;
         alignas(16) float pl[4];
-        if (vm_mm_ok(&m, p, 16)) {
-            _mm_store_ps(pl, _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(m.vb + p)), shuf)));
-        } else {
-            pl[0] = from_bits(vm_read32_mm(&m, p));
-            pl[1] = from_bits(vm_read32_mm(&m, p + 4));
-            pl[2] = from_bits(vm_read32_mm(&m, p + 8));
-            pl[3] = from_bits(vm_read32_mm(&m, p + 12));
-        }
+        if (vm_mm_ok(&m, p, 16))
+            _mm_store_ps(pl, _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(m.vb + p)), bswap32_mask())));
+        else
+            read_plane(p, pl);
         if (!step_plane(pl)) {
             ctx->gpr[3] = 1;
             return;

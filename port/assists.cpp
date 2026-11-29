@@ -161,7 +161,11 @@ uint8_t judge_cmd_type(uint32_t req, uint32_t req_type)
 constexpr uint32_t k_any_assist_mask = 0x7FFu;
 std::atomic<bool> g_casual_reported{ false };
 
-void report_casual_if_needed()
+}
+
+std::atomic<uint64_t> g_assists_hooks[256]{};
+
+void assists_sync_casual()
 {
     if ((g_assists_flags.load(std::memory_order_relaxed) & k_any_assist_mask) != 0 &&
         rl_ach_connected() && !g_casual_reported.exchange(true, std::memory_order_relaxed)) {
@@ -169,20 +173,11 @@ void report_casual_if_needed()
     }
 }
 
-}
-
-std::atomic<uint64_t> g_assists_hooks[256]{};
-
-void assists_sync_casual()
-{
-    report_casual_if_needed();
-}
-
 void assists_set_flag(AssistFlag flag, bool on)
 {
     if (on) {
         g_assists_flags.fetch_or((uint32_t)flag, std::memory_order_relaxed);
-        report_casual_if_needed();
+        assists_sync_casual();
     } else {
         g_assists_flags.fetch_and(~(uint32_t)flag, std::memory_order_relaxed);
         if (flag == ASSIST_GOD_MODE || flag == ASSIST_INF_UNLIMITED || flag == ASSIST_ONE_HIT_KILL)
@@ -212,17 +207,13 @@ void assists_link(uint32_t function, const std::string& path)
         uint32_t s = (function * 0x9E3779B1u) >> 24;
         for (uint32_t n = 0; n < 256u; ++n, s = (s + 1u) & 255u) {
             const uint64_t cur = g_assists_hooks[s].load(std::memory_order_relaxed);
-            if ((uint32_t)(cur >> 32) == function) {
-                g_assists_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
-                break;
-            }
+            if (cur && (uint32_t)(cur >> 32) != function) continue;
             if (!cur) {
-                if (used < 255u) {
-                    ++used;
-                    g_assists_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
-                }
-                break;
+                if (used >= 255u) break;
+                ++used;
             }
+            g_assists_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
+            break;
         }
         return;
     }
@@ -316,21 +307,13 @@ uint32_t assists_pre_hook(uint32_t hk, uint32_t self, uint32_t function, uint32_
                 if (flags & ASSIST_AUTO_QTE) {
                     const Elements infos = elements(m_input_info, judge, judges.type);
                     if (!infos.count) continue;
-                    if (cmd_type == k_cmd_select) {
-                        for (uint32_t b = 0; b < infos.count; ++b) {
-                            m_shown.set_sflag(infos.data + b * infos.stride, infos.type, false);
-                            m_succeeded.set_sflag(infos.data + b * infos.stride, infos.type, b == 0);
-                        }
-                        if (const uint32_t sn = m_success_num.at(judge, judges.type))
-                            vm_write32(sn, 1u);
-                    } else {
-                        for (uint32_t b = 0; b < infos.count; ++b) {
-                            m_shown.set_sflag(infos.data + b * infos.stride, infos.type, false);
-                            m_succeeded.set_sflag(infos.data + b * infos.stride, infos.type, true);
-                        }
-                        if (const uint32_t sn = m_success_num.at(judge, judges.type))
-                            vm_write32(sn, btns.count);
+                    const bool select = cmd_type == k_cmd_select;
+                    for (uint32_t b = 0; b < infos.count; ++b) {
+                        m_shown.set_sflag(infos.data + b * infos.stride, infos.type, false);
+                        m_succeeded.set_sflag(infos.data + b * infos.stride, infos.type, !select || b == 0);
                     }
+                    if (const uint32_t sn = m_success_num.at(judge, judges.type))
+                        vm_write32(sn, select ? 1u : btns.count);
                     vm_write8(res_ea, k_judge_success);
                     m_enable_judge.set_sflag(judge, judges.type, false);
                 } else if ((flags & ASSIST_HOLD_MASH) && cmd_type == k_cmd_hitting_repeat) {
@@ -494,10 +477,8 @@ uint32_t assists_pre_hook(uint32_t hk, uint32_t self, uint32_t function, uint32_
     return 0;
 }
 
-void assists_post_slow(uint32_t token, uint32_t self, uint32_t function, uint32_t locals, uint32_t result)
+void assists_post_slow(uint32_t token, uint32_t self, uint32_t result)
 {
-    (void)function;
-    (void)locals;
     const uint32_t hk = token >> 4;
     const uint32_t flags = g_assists_flags.load(std::memory_order_relaxed);
 

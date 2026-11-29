@@ -79,17 +79,26 @@ inline uint32_t resolve_physx_obj(ppu_context* ctx, const ppu_mm& m, uint32_t r2
     return (uint32_t)ctx->gpr[3];
 }
 
-static inline __m128i vmx_perm_mask_from_rev(__m128i idx_rev) {
+inline __m128i vmx_perm_mask_from_rev(__m128i idx_rev) {
     return _mm_xor_si128(_mm_and_si128(idx_rev, _mm_set1_epi8(15)), _mm_set1_epi8(15));
 }
 
-static inline __m128 vmx_perm_self(__m128 v, __m128i pshuf) {
+inline __m128 vmx_perm_self(__m128 v, __m128i pshuf) {
     return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(v), pshuf));
 }
 
-static inline void rot_vec_by_quat(float qx, float qy, float qz, float qw,
-                                   float vx, float vy, float vz,
-                                   float& ox, float& oy, float& oz) {
+inline void quat_mul(float ax, float ay, float az, float aw,
+                     float bx, float by, float bz, float bw,
+                     float& ox, float& oy, float& oz, float& ow) {
+    ox = aw * bx + ax * bw + ay * bz - az * by;
+    oy = aw * by + ay * bw + az * bx - ax * bz;
+    oz = aw * bz + az * bw + ax * by - ay * bx;
+    ow = aw * bw - ax * bx - ay * by - az * bz;
+}
+
+inline void rot_vec_by_quat(float qx, float qy, float qz, float qw,
+                            float vx, float vy, float vz,
+                            float& ox, float& oy, float& oz) {
     const float w2 = qw * qw - 0.5f;
     const float cx = qy * vz - qz * vy;
     const float cy = qz * vx - qx * vz;
@@ -103,7 +112,7 @@ static inline void rot_vec_by_quat(float qx, float qy, float qz, float qw,
     oz = rz + rz;
 }
 
-static inline void init_check_result(uint8_t* p) {
+inline void init_check_result(uint8_t* p) {
     std::memset(p + 4, 0, 0x48);
     const uint32_t neg1 = 0xFFFFFFFFu;
     std::memcpy(p + 0x24, &neg1, 4);
@@ -394,10 +403,8 @@ void func_00B4A738(ppu_context* ctx) {
         const float bz = rd_f32_mm(m, kin + 0x18);
         const float bw = rd_f32_mm(m, kin + 0x1C);
 
-        float rx = aw * bx + ax * bw + az * by - ay * bz;
-        float ry = aw * by + ay * bw + ax * bz - az * bx;
-        float rz = aw * bz + az * bw + ay * bx - ax * by;
-        float rw = aw * bw - ax * bx - ay * by - az * bz;
+        float rx, ry, rz, rw;
+        quat_mul(bx, by, bz, bw, ax, ay, az, aw, rx, ry, rz, rw);
 
         if (rw < 0.0f) {
             rx = -rx; ry = -ry; rz = -rz; rw = -rw;
@@ -793,8 +800,7 @@ void func_00392F08(ppu_context* ctx) {
     }
     fast_w32(m, mem_stack + 0x0, next_top);
 
-    uint32_t out_head = top;
-    uint32_t dst = out_head;
+    uint32_t dst = top;
     for (int32_t i = 0; i < num_hits; ++i) {
         std::memcpy(m.vb + dst, m.vb + hits_ea + (uint32_t)i * 0x4Cu, 0x4C);
         const uint32_t next_ptr = (i + 1 < num_hits) ? (dst + 0x4Cu) : 0u;
@@ -802,7 +808,7 @@ void func_00392F08(ppu_context* ctx) {
         dst += 0x4Cu;
     }
 
-    ctx->gpr[3] = out_head;
+    ctx->gpr[3] = top;
 }
 
 void func_005CCB00(ppu_context* ctx) {
@@ -958,43 +964,41 @@ void func_00AD0C68(ppu_context* ctx) {
     run(func_00A670C0, ctx);
 
     const uint32_t prof_mgr = vm_read32(scene + 0x340);
-    ctx->gpr[3] = vm_read32(prof_mgr + 0x34);
-    ctx->lr = 0x00AD0CE4;
-    run(func_00A669A0, ctx);
-    uint32_t prof = (uint32_t)ctx->gpr[3];
-    if (prof == 0) {
-        ctx->gpr[3] = prof_mgr;
-        ctx->lr = 0x00AD1470;
-        run(func_00A73EC4, ctx);
+    auto profile_zone = [&](uint32_t lr_get, uint32_t lr_create, uint32_t& prof, uint32_t& z) {
+        ctx->gpr[3] = vm_read32(prof_mgr + 0x34);
+        ctx->lr = lr_get;
+        run(func_00A669A0, ctx);
         prof = (uint32_t)ctx->gpr[3];
-    }
-
-    {
-        const int32_t diff = (int32_t)(vm_read32(prof + 0x8) - vm_read32(prof + 0x4)) >> 3;
-        const uint32_t cnt = (uint32_t)(diff * (int32_t)0xB6DB6DB7u) - 1u;
-        if (cnt > 0x15u) {
-            const uint32_t z = vm_read32(prof + 0x30) + 0x498u;
-            if (vm_read32(z) != 0) {
-                uint32_t stk = vm_read32(prof + 0x34);
-                if (vm_read32(z + 0x8) != 0) {
-                    if (vm_read32(z + 0x4) != vm_read32(stk))
-                        vm_write32(z + 0x4, 0xFFFFFFFFu);
-                } else {
-                    const uint32_t id = vm_read32(prof + 0x3C);
-                    vm_write32(z + 0x30, id);
-                    vm_write32(prof + 0x3C, id + 1u);
-                    vm_write32(z + 0x20, vm_read32(prof + 0x38));
-                    vm_write32(z + 0x4, vm_read32(stk));
-                }
-                stk += 4u;
-                vm_write32(prof + 0x34, stk);
-                vm_write32(prof + 0x38, vm_read32(prof + 0x38) + 1u);
-                vm_write32(stk, 0x15u);
-                uint64_t tb;
-                do { tb = ppu_timebase_now(); } while ((int32_t)tb == 0);
-                vm_write64(z + 0x28, tb);
-            }
+        if (prof == 0) {
+            ctx->gpr[3] = prof_mgr;
+            ctx->lr = lr_create;
+            run(func_00A73EC4, ctx);
+            prof = (uint32_t)ctx->gpr[3];
         }
+        const int32_t diff = (int32_t)(vm_read32(prof + 0x8) - vm_read32(prof + 0x4)) >> 3;
+        if ((uint32_t)(diff * (int32_t)0xB6DB6DB7u) - 1u <= 0x15u) return false;
+        z = vm_read32(prof + 0x30) + 0x498u;
+        return vm_read32(z) != 0;
+    };
+
+    uint32_t prof, z;
+    if (profile_zone(0x00AD0CE4, 0x00AD1470, prof, z)) {
+        uint32_t stk = vm_read32(prof + 0x34);
+        if (vm_read32(z + 0x8) != 0) {
+            if (vm_read32(z + 0x4) != vm_read32(stk))
+                vm_write32(z + 0x4, 0xFFFFFFFFu);
+        } else {
+            const uint32_t id = vm_read32(prof + 0x3C);
+            vm_write32(z + 0x30, id);
+            vm_write32(prof + 0x3C, id + 1u);
+            vm_write32(z + 0x20, vm_read32(prof + 0x38));
+            vm_write32(z + 0x4, vm_read32(stk));
+        }
+        stk += 4u;
+        vm_write32(prof + 0x34, stk);
+        vm_write32(prof + 0x38, vm_read32(prof + 0x38) + 1u);
+        vm_write32(stk, 0x15u);
+        vm_write64(z + 0x28, vm_timebase_nonzero());
     }
 
     if (err_ea != 0)
@@ -1141,37 +1145,18 @@ void func_00AD0C68(ppu_context* ctx) {
         }
     }
 
-    ctx->gpr[3] = vm_read32(prof_mgr + 0x34);
-    ctx->lr = 0x00AD1300;
-    run(func_00A669A0, ctx);
-    prof = (uint32_t)ctx->gpr[3];
-    if (prof == 0) {
-        ctx->gpr[3] = prof_mgr;
-        ctx->lr = 0x00AD1460;
-        run(func_00A73EC4, ctx);
-        prof = (uint32_t)ctx->gpr[3];
-    }
-    {
-        const int32_t diff = (int32_t)(vm_read32(prof + 0x8) - vm_read32(prof + 0x4)) >> 3;
-        const uint32_t cnt = (uint32_t)(diff * (int32_t)0xB6DB6DB7u) - 1u;
-        if (cnt > 0x15u) {
-            const uint32_t base30 = vm_read32(prof + 0x30);
-            const uint32_t z = base30 + 0x498u;
-            if (vm_read32(z) != 0) {
-                uint64_t tb;
-                do { tb = ppu_timebase_now(); } while ((int32_t)tb == 0);
-                const uint64_t dt = tb - vm_read64(base30 + 0x4C0u);
-                vm_write64(base30 + 0x4C0u, dt);
-                vm_write32(prof + 0x38, vm_read32(prof + 0x38) - 1u);
-                vm_write32(z + 0x8, vm_read32(z + 0x8) + 1u);
-                vm_write64(z + 0x10, vm_read64(z + 0x10) + vm_read64(z + 0x28));
-                const uint32_t stk = vm_read32(prof + 0x34) - 4u;
-                vm_write32(prof + 0x34, stk);
-                const uint32_t parent_id = vm_read32(stk);
-                const uint32_t pz = base30 + parent_id * 56u;
-                vm_write64(pz + 0x18, vm_read64(pz + 0x18) + vm_read64(z + 0x28));
-            }
-        }
+    if (profile_zone(0x00AD1300, 0x00AD1460, prof, z)) {
+        const uint32_t base30 = z - 0x498u;
+        const uint64_t dt = vm_timebase_nonzero() - vm_read64(base30 + 0x4C0u);
+        vm_write64(base30 + 0x4C0u, dt);
+        vm_write32(prof + 0x38, vm_read32(prof + 0x38) - 1u);
+        vm_write32(z + 0x8, vm_read32(z + 0x8) + 1u);
+        vm_write64(z + 0x10, vm_read64(z + 0x10) + vm_read64(z + 0x28));
+        const uint32_t stk = vm_read32(prof + 0x34) - 4u;
+        vm_write32(prof + 0x34, stk);
+        const uint32_t parent_id = vm_read32(stk);
+        const uint32_t pz = base30 + parent_id * 56u;
+        vm_write64(pz + 0x18, vm_read64(pz + 0x18) + vm_read64(z + 0x28));
     }
 
     ctx->gpr[3] = lock_ea;
@@ -1180,15 +1165,6 @@ void func_00AD0C68(ppu_context* ctx) {
 }
 
 namespace {
-
-static inline void quat_mul(float ax, float ay, float az, float aw,
-                            float bx, float by, float bz, float bw,
-                            float& ox, float& oy, float& oz, float& ow) {
-    ox = aw * bx + ax * bw + ay * bz - az * by;
-    oy = aw * by + ay * bw + az * bx - ax * bz;
-    oz = aw * bz + az * bw + ax * by - ay * bx;
-    ow = aw * bw - ax * bx - ay * by - az * bz;
-}
 
 inline void quat_to_mat3(float qx, float qy, float qz, float qw, float r[9]) {
     const float x2 = qx + qx, y2 = qy + qy, z2 = qz + qz;
@@ -1219,10 +1195,10 @@ inline void obb_to_aabb(float px, float py, float pz,
     }
 }
 
-static inline bool compute_shape_bounds_fast(const ppu_mm& m, uint32_t geom,
-                                             float px, float py, float pz,
-                                             float qx, float qy, float qz, float qw,
-                                             float out_c[3], float out_e[3]) {
+inline bool compute_shape_bounds_fast(const ppu_mm& m, uint32_t geom,
+                                      float px, float py, float pz,
+                                      float qx, float qy, float qz, float qw,
+                                      float out_c[3], float out_e[3]) {
     const uint32_t type = vm_read32_mm(&m, geom + 0x14);
     switch (type) {
     case 1: {

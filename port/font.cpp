@@ -24,15 +24,13 @@ bool read_font(font& f, const std::filesystem::path& file, int index)
     HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER sz{};
-    const bool ok_sz = GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart <= (64ll << 20);
     bool ok = false;
-    if (ok_sz) {
+    if (GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart <= (64ll << 20)) {
         f.ttf.resize((size_t)sz.QuadPart);
         DWORD got = 0;
         ok = ReadFile(h, f.ttf.data(), (DWORD)f.ttf.size(), &got, nullptr) && got == f.ttf.size();
     }
     CloseHandle(h);
-    if (!ok) return false;
 #else
     const int fd = open(file.c_str(), O_RDONLY);
     if (fd < 0) return false;
@@ -50,8 +48,8 @@ bool read_font(font& f, const std::filesystem::path& file, int index)
         ok = off == f.ttf.size();
     }
     close(fd);
-    if (!ok) return false;
 #endif
+    if (!ok) return false;
     const int offset = stbtt_GetFontOffsetForIndex(f.ttf.data(), index);
     return offset >= 0 && stbtt_InitFont(&f.info, f.ttf.data(), offset);
 }

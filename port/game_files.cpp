@@ -28,7 +28,6 @@ constexpr const char* k_title_id_eu = "BLES01227";
 constexpr const char* k_title_id_us = "BLUS30721";
 constexpr const char* k_eboot_sha256_us = "065c1f0c5f6203c4007730dbbd53edcf9f80d242ee78ab91d8e69198b723a342";
 constexpr const char* k_update_version = "01.02";
-constexpr const char* k_dash = " \xE2\x80\x94 ";
 
 bool is_supported_title(const std::string& tid) { return tid == k_title_id_eu || tid == k_title_id_us; }
 
@@ -41,9 +40,7 @@ const char* eboot_sha256_for(const std::string& tid)
 
 std::string region_of(const std::string& tid) { return tid == k_title_id_eu ? "EU" : tid == k_title_id_us ? "US" : tid; }
 
-std::string utf8(const std::filesystem::path& p, bool generic = false) { return utf8_from_path(p, generic); }
-
-std::string name_of(const std::filesystem::path& p) { return utf8(p.filename()); }
+std::string name_of(const std::filesystem::path& p) { return utf8_from_path(p.filename()); }
 
 std::string trim(const std::string& s)
 {
@@ -110,7 +107,7 @@ std::string hex(const std::array<uint8_t, 32>& d)
 
 bool read_all(const std::filesystem::path& path, std::vector<uint8_t>& out)
 {
-    ps3_vfile* f = ps3_vfile_open(utf8(path, true).c_str(), "rb");
+    ps3_vfile* f = ps3_vfile_open(utf8_from_path(path, true).c_str(), "rb");
     if (!f) return false;
     ps3_vstat st{};
     if (ps3_vfile_fstat(f, &st) != 0) {
@@ -123,12 +120,12 @@ bool read_all(const std::filesystem::path& path, std::vector<uint8_t>& out)
     return ok;
 }
 
-bool starts_with(const std::filesystem::path& path, const char* magic, size_t n)
+bool readable_eboot(const std::filesystem::path& root)
 {
-    ps3_vfile* f = ps3_vfile_open(utf8(path, true).c_str(), "rb");
+    ps3_vfile* f = ps3_vfile_open(utf8_from_path(root / "PS3_GAME" / "USRDIR" / "EBOOT.BIN", true).c_str(), "rb");
     if (!f) return false;
-    char head[8] = {};
-    const bool ok = n <= sizeof head && ps3_vfile_read(head, n, f) == n && !std::memcmp(head, magic, n);
+    char head[4] = {};
+    const bool ok = ps3_vfile_read(head, 4, f) == 4 && !std::memcmp(head, "SCE", 4);
     ps3_vfile_close(f);
     return ok;
 }
@@ -152,7 +149,7 @@ std::string sfo_string(const std::filesystem::path& path, const char* key)
     return {};
 }
 
-std::filesystem::path path_of(const std::string& value) { return path_from_utf8(value); }
+std::string disc_title(const std::filesystem::path& root) { return sfo_string(root / "PS3_GAME" / "PARAM.SFO", "TITLE_ID"); }
 
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b)
 {
@@ -177,10 +174,10 @@ game_paths read_paths(const std::filesystem::path& exe, bool launcher)
         if (eq == std::string::npos) continue;
         const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
         if (value.empty()) continue;
-        if (key == "game") p.game = path_of(value);
-        else if (key == "update") p.update = path_of(value);
-        else if (key == "setup_dlc" || (key == "dlc" && !launcher)) p.dlcs.push_back(path_of(value));
-        else if (key == "firmware") p.firmware = path_of(value);
+        if (key == "game") p.game = path_from_utf8(value);
+        else if (key == "update") p.update = path_from_utf8(value);
+        else if (key == "setup_dlc" || (key == "dlc" && !launcher)) p.dlcs.push_back(path_from_utf8(value));
+        else if (key == "firmware") p.firmware = path_from_utf8(value);
     }
     return p;
 }
@@ -189,7 +186,7 @@ void write_paths(const std::filesystem::path& exe, const game_paths& p)
 {
     std::string ini;
     auto line = [&](const char* key, const std::filesystem::path& v) {
-        if (!v.empty()) ini += std::string(key) + '=' + utf8(v) + '\n';
+        if (!v.empty()) ini += std::string(key) + '=' + utf8_from_path(v) + '\n';
     };
     line("game", p.game);
     line("update", p.update);
@@ -227,17 +224,18 @@ std::string upper_ascii(std::string s)
     return s;
 }
 
-std::string lower_ext(const std::filesystem::path& file)
+std::string lower_ascii(std::string s)
 {
-    std::string ext = utf8(file.extension());
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    return ext;
+    for (char& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
 }
+
+std::string lower_ext(const std::filesystem::path& file) { return lower_ascii(utf8_from_path(file.extension())); }
 
 std::filesystem::path normalize_game_dir(std::filesystem::path p)
 {
     p = strip_trailing_sep(std::move(p));
-    if (upper_ascii(utf8(p.filename())) == "PS3_GAME") p = p.parent_path();
+    if (upper_ascii(utf8_from_path(p.filename())) == "PS3_GAME") p = p.parent_path();
     std::error_code ec;
     if (std::filesystem::is_directory(p, ec) && !is_game_folder(p)) {
         for (auto it = std::filesystem::directory_iterator(p, std::filesystem::directory_options::skip_permission_denied, ec);
@@ -252,21 +250,16 @@ std::string detect_game_title(const std::filesystem::path& exe, const std::files
 {
     if (out_encrypted) *out_encrypted = false;
     if (game.empty()) return {};
-    std::error_code ec;
-    if (std::filesystem::is_directory(game, ec) && !ec) {
-        const std::string tid = sfo_string(game / "PS3_GAME" / "PARAM.SFO", "TITLE_ID");
-        if (out_encrypted && !tid.empty() && !starts_with(game / "PS3_GAME" / "USRDIR" / "EBOOT.BIN", "SCE", 4))
-            *out_encrypted = true;
+    auto read = [&](const std::filesystem::path& root) {
+        const std::string tid = disc_title(root);
+        if (out_encrypted && !tid.empty() && !readable_eboot(root)) *out_encrypted = true;
         return tid;
-    }
+    };
+    std::error_code ec;
+    if (std::filesystem::is_directory(game, ec) && !ec) return read(game);
     const std::filesystem::path probe = exe / "user" / "check" / "probe_tid";
     ps3_vfs_unmount_all();
-    std::string tid;
-    if (!ps3_vfs_mount_iso(utf8(probe, true).c_str(), utf8(game).c_str())) {
-        tid = sfo_string(probe / "PS3_GAME" / "PARAM.SFO", "TITLE_ID");
-        if (out_encrypted && !tid.empty() && !starts_with(probe / "PS3_GAME" / "USRDIR" / "EBOOT.BIN", "SCE", 4))
-            *out_encrypted = true;
-    }
+    const std::string tid = ps3_vfs_mount_iso(utf8_from_path(probe, true).c_str(), utf8_from_path(game).c_str()) ? std::string() : read(probe);
     ps3_vfs_unmount_all();
     return tid;
 }
@@ -275,7 +268,7 @@ bool write_rap_file(const std::filesystem::path& exdata, const std::string& file
 {
     std::error_code ec;
     std::filesystem::create_directories(exdata, ec);
-    const std::filesystem::path dst = exdata / path_of(filename);
+    const std::filesystem::path dst = exdata / path_from_utf8(filename);
     if (std::filesystem::exists(dst, ec))
         std::filesystem::permissions(dst, std::filesystem::perms::owner_write, std::filesystem::perm_options::add, ec);
     return write_file_atomic(dst, std::string_view(reinterpret_cast<const char*>(rap), 16));
@@ -348,7 +341,7 @@ update_probe probe_update_pkg(const std::filesystem::path& exe, const std::files
     ps3_vfs_unmount_all();
     char cid[37] = {};
     update_probe u;
-    if (!ps3_vfs_mount_pkg(utf8(probe, true).c_str(), utf8(file).c_str(), cid)) {
+    if (!ps3_vfs_mount_pkg(utf8_from_path(probe, true).c_str(), utf8_from_path(file).c_str(), cid)) {
         const std::string tid = pkg_title_id(cid);
         u.version = sfo_string(probe / tid / "PARAM.SFO", "APP_VER");
         std::vector<uint8_t> self;
@@ -368,14 +361,14 @@ std::string describe(const dlc_status& d)
     const std::string head = d.name + (d.region.empty() ? std::string() : " (" + d.region + ")") + k_dash;
     switch (d.state) {
     case dlc_state::ok:
-        return head + "OK" + k_dash + (!d.needs_rap ? std::string("free, no licence needed") : d.rap.empty() ? std::string("unlocked") : "unlocked by " + utf8(d.rap));
+        return head + "OK" + k_dash + (!d.needs_rap ? std::string("free, no licence needed") : d.rap.empty() ? std::string("unlocked") : "unlocked by " + utf8_from_path(d.rap));
     case dlc_state::missing_rap:
         if (!d.rap.empty())
             return head + "WILL NOT WORK: " + name_of(d.rap) + " is the licence for the other region's copy" + k_dash + "put the " +
-                   region_of(pkg_title_id(d.content_id.c_str())) + " .rap in " + utf8(d.file.parent_path());
-        return head + "WILL NOT WORK: its .rap licence is missing" + k_dash + "put its .rap in " + utf8(d.file.parent_path());
+                   region_of(pkg_title_id(d.content_id.c_str())) + " .rap in " + utf8_from_path(d.file.parent_path());
+        return head + "WILL NOT WORK: its .rap licence is missing" + k_dash + "put its .rap in " + utf8_from_path(d.file.parent_path());
     case dlc_state::wrong_rap:
-        return head + "WILL NOT WORK: wrong licence" + k_dash + utf8(d.rap) + " does not unlock it";
+        return head + "WILL NOT WORK: wrong licence" + k_dash + utf8_from_path(d.rap) + " does not unlock it";
     case dlc_state::wrong_game:
         return head + "WRONG GAME" + k_dash + d.detail;
     case dlc_state::unreadable:
@@ -433,7 +426,7 @@ void use_pkg(add_context& a, const std::filesystem::path& file)
 {
     char cid[37] = {};
     int has_eboot = 0;
-    if (ps3_vfs_pkg_info(utf8(file).c_str(), cid, &has_eboot)) {
+    if (ps3_vfs_pkg_info(utf8_from_path(file).c_str(), cid, &has_eboot)) {
         note(a, describe(rejected_pkg(file, cid, false)) + k_dash + "ignored", true);
         return;
     }
@@ -461,7 +454,7 @@ void use_pkg(add_context& a, const std::filesystem::path& file)
 
 void use_rap(add_context& a, const std::filesystem::path& file, const std::array<uint8_t, 16>& rap)
 {
-    const std::string stem = utf8(file.stem());
+    const std::string stem = utf8_from_path(file.stem());
     const std::string embedded_cid = extract_content_id(stem);
     const std::string target_name = !embedded_cid.empty()
                                         ? (embedded_cid + ".rap")
@@ -607,8 +600,7 @@ bool read_localization(const std::filesystem::path& bdvd, const std::string& lan
 {
     std::vector<uint8_t> d;
     if (!read_all(bdvd / "PS3_GAME" / "USRDIR" / "BCGAME" / "COOKEDPS3" / ("COALESCED_" + lang + ".BIN"), d)) return false;
-    std::string ext = lang;
-    for (char& ch : ext) ch = (char)std::tolower((unsigned char)ch);
+    const std::string ext = lower_ascii(lang);
     const std::string base = "..\\..\\BCGame\\Localization\\" + lang + "\\";
     const std::string game_file = base + "BCGame." + ext, common_file = base + "Common." + ext;
     coalesced_reader r{ d };
@@ -783,7 +775,7 @@ std::vector<std::filesystem::path> rap_dirs(const std::filesystem::path& exe, co
 std::filesystem::path rap_file_with(const std::filesystem::path& dir, const std::string& rap_id, const uint8_t rap[16])
 {
     std::array<uint8_t, 16> got{};
-    const std::filesystem::path named = dir / path_of(rap_id + ".rap");
+    const std::filesystem::path named = dir / path_from_utf8(rap_id + ".rap");
     if (read_rap_bytes(named, got) && !std::memcmp(got.data(), rap, 16)) return named;
     std::error_code ec;
     for (auto it = std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec);
@@ -801,7 +793,7 @@ std::filesystem::path sibling_rap(const std::vector<std::filesystem::path>& dirs
         for (auto it = std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec);
              !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
             if (lower_ext(it->path()) != ".rap") continue;
-            const std::string stem = upper_ascii(utf8(it->path().stem()));
+            const std::string stem = upper_ascii(utf8_from_path(it->path().stem()));
             if (stem.size() == id.size() && stem != id && short_id(stem) == short_id(id)) return it->path();
         }
     }
@@ -826,7 +818,7 @@ void settle_licence(dlc_status& d, const dlc_scan& s, const std::vector<std::fil
             if (npdrm_find_rap_in_dir(f, s.exdata.c_str(), rap, found)) d.rap = rap_file_with(exdata, d.rap_id, rap);
         } else {
             for (const auto& dir : dirs) {
-                if (!npdrm_find_rap_in_dir(f, utf8(dir, true).c_str(), rap, found)) continue;
+                if (!npdrm_find_rap_in_dir(f, utf8_from_path(dir, true).c_str(), rap, found)) continue;
                 write_rap_file(exdata, (found[0] ? std::string(found) : d.rap_id) + ".rap", rap);
                 d.rap = rap_file_with(dir, d.rap_id, rap);
                 break;
@@ -840,7 +832,7 @@ void settle_licence(dlc_status& d, const dlc_scan& s, const std::vector<std::fil
     d.rap.clear();
     for (const auto& dir : where) {
         std::error_code ec;
-        const std::filesystem::path named = dir / path_of(d.rap_id + ".rap");
+        const std::filesystem::path named = dir / path_from_utf8(d.rap_id + ".rap");
         if (!std::filesystem::exists(named, ec)) continue;
         d.rap = named;
         break;
@@ -855,13 +847,13 @@ std::vector<dlc_probe> inspect_dlcs(const std::filesystem::path& exe, const game
     for (const auto& d : p.launch_dlcs) add_unique(files, d);
     const std::vector<std::filesystem::path> dirs = rap_dirs(exe, p);
     const std::filesystem::path exdata = exdata_dir(exe);
-    const std::string probe_dir = utf8(probe, true);
+    const std::string probe_dir = utf8_from_path(probe, true);
     std::vector<dlc_probe> out;
     ps3_vfs_unmount_all();
     for (size_t i = 0; i < files.size(); i++) {
         const std::string slot = "dlc" + std::to_string(i);
         char cid[37] = {};
-        const int rc = ps3_vfs_mount_pkg_as(probe_dir.c_str(), slot.c_str(), utf8(files[i]).c_str(), cid);
+        const int rc = ps3_vfs_mount_pkg_as(probe_dir.c_str(), slot.c_str(), utf8_from_path(files[i]).c_str(), cid);
         dlc_probe pr;
         if (rc || !is_supported_title(pkg_title_id(cid))) {
             pr.status = rejected_pkg(files[i], cid, rc == 0);
@@ -870,14 +862,14 @@ std::vector<dlc_probe> inspect_dlcs(const std::filesystem::path& exe, const game
             d.file = files[i];
             d.content_id = cid;
             d.name = name_of(d.file);
-            dlc_scan s{ utf8(exdata, true), language, {}, {}, {}, {}, {}, {} };
+            dlc_scan s{ utf8_from_path(exdata, true), language, {}, {}, {}, {}, {}, {} };
             ps3_vfs_enum_last_mount(scan_dlc, &s);
             d.needs_rap = !s.rap_id.empty();
             d.rap_id = s.rap_id;
             if (d.needs_rap) settle_licence(d, s, dirs, exdata);
             pr.stages = s.stages;
             std::vector<uint8_t> common;
-            if (!s.common.empty() && read_all(path_of(s.common), common))
+            if (!s.common.empty() && read_all(path_from_utf8(s.common), common))
                 for (const ini_entry& e : parse_ini(decode_text(common)))
                     if (e.section == "Number") pr.numbers.insert_or_assign(e.key, e.value);
             if (d.state == dlc_state::ok && !s.ini.empty()) pr.episodes = episodes_of(decrypt_text(s.ini));
@@ -889,7 +881,9 @@ std::vector<dlc_probe> inspect_dlcs(const std::filesystem::path& exe, const game
     return out;
 }
 
-bool mountable(const dlc_status& d) { return d.state == dlc_state::ok || d.state == dlc_state::missing_rap || d.state == dlc_state::wrong_rap; }
+bool unlicensed(const dlc_status& d) { return d.state == dlc_state::missing_rap || d.state == dlc_state::wrong_rap; }
+
+bool mountable(const dlc_status& d) { return d.state == dlc_state::ok || unlicensed(d); }
 
 void finish_dlcs(std::vector<dlc_status>& dlcs, const std::string& game_tid)
 {
@@ -924,7 +918,7 @@ std::vector<std::filesystem::path> unused_raps(const std::filesystem::path& exe,
     for (auto it = std::filesystem::directory_iterator(exdata_dir(exe), std::filesystem::directory_options::skip_permission_denied, ec);
          !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         if (lower_ext(it->path()) != ".rap") continue;
-        const std::string cid = extract_content_id(utf8(it->path().stem()));
+        const std::string cid = extract_content_id(utf8_from_path(it->path().stem()));
         const bool used = std::any_of(dlcs.begin(), dlcs.end(), [&](const dlc_status& d) {
             return (!cid.empty() && upper_ascii(d.rap_id) == cid) || (!d.rap.empty() && same_file(d.rap, it->path()));
         });
@@ -938,7 +932,7 @@ std::string dlc_summary(const std::vector<dlc_status>& dlcs)
     size_t ready = 0, locked = 0, unusable = 0, duplicate = 0;
     for (const dlc_status& d : dlcs) {
         if (d.state == dlc_state::ok) ready++;
-        else if (d.state == dlc_state::missing_rap || d.state == dlc_state::wrong_rap) locked++;
+        else if (unlicensed(d)) locked++;
         else if (d.state == dlc_state::duplicate) duplicate++;
         else unusable++;
     }
@@ -962,18 +956,17 @@ mounted mount(const std::filesystem::path& exe, const game_paths& p, const std::
     const std::filesystem::path game_root = root / "dev_hdd0" / "game";
     std::error_code ec;
     std::filesystem::create_directories(game_root, ec);
-    const std::string game_dir = utf8(game_root, true);
+    const std::string game_dir = utf8_from_path(game_root, true);
 
     std::string game_tid;
     if (p.game.empty()) c.game = { item_state::missing, "Not set" };
     else {
         if (std::filesystem::is_directory(p.game, ec) && !ec) m.bdvd = p.game;
-        else if (!ps3_vfs_mount_iso(utf8(root / "dev_bdvd", true).c_str(), utf8(p.game).c_str())) m.bdvd = root / "dev_bdvd";
-        const std::string title = m.bdvd.empty() ? std::string() : sfo_string(m.bdvd / "PS3_GAME" / "PARAM.SFO", "TITLE_ID");
+        else if (!ps3_vfs_mount_iso(utf8_from_path(root / "dev_bdvd", true).c_str(), utf8_from_path(p.game).c_str())) m.bdvd = root / "dev_bdvd";
+        const std::string title = m.bdvd.empty() ? std::string() : disc_title(m.bdvd);
         if (title.empty()) c.game = { item_state::bad, "No PS3 game found" };
         else if (!is_supported_title(title)) c.game = { item_state::bad, "Wrong game (" + title + ")" };
-        else if (!starts_with(m.bdvd / "PS3_GAME" / "USRDIR" / "EBOOT.BIN", "SCE", 4))
-            c.game = { item_state::bad, "Encrypted ISO" };
+        else if (!readable_eboot(m.bdvd)) c.game = { item_state::bad, "Encrypted ISO" };
         else {
             game_tid = title;
             c.title_id = title;
@@ -985,7 +978,7 @@ mounted mount(const std::filesystem::path& exe, const game_paths& p, const std::
     if (target_dlc_tid.empty() && !p.update.empty()) {
         char ucid[37] = {};
         int has_eboot = 0;
-        if (!ps3_vfs_pkg_info(utf8(p.update).c_str(), ucid, &has_eboot)) {
+        if (!ps3_vfs_pkg_info(utf8_from_path(p.update).c_str(), ucid, &has_eboot)) {
             const std::string utid = pkg_title_id(ucid);
             if (is_supported_title(utid)) target_dlc_tid = utid;
         }
@@ -1000,7 +993,7 @@ mounted mount(const std::filesystem::path& exe, const game_paths& p, const std::
     const char* mount_tid = target_dlc_tid.empty() ? nullptr : target_dlc_tid.c_str();
     for (const dlc_status& d : c.dlcs) {
         char cid[37] = {};
-        if (mountable(d)) ps3_vfs_mount_pkg_as(game_dir.c_str(), mount_tid, utf8(d.file).c_str(), cid);
+        if (mountable(d)) ps3_vfs_mount_pkg_as(game_dir.c_str(), mount_tid, utf8_from_path(d.file).c_str(), cid);
     }
     c.unused_raps = unused_raps(exe, c.dlcs);
     const auto broken = std::find_if(c.dlcs.begin(), c.dlcs.end(), [](const dlc_status& d) {
@@ -1025,7 +1018,7 @@ mounted mount(const std::filesystem::path& exe, const game_paths& p, const std::
         std::vector<uint8_t> self;
         uint8_t* elf = nullptr;
         size_t elf_size = 0;
-        const std::string tid = !ps3_vfs_mount_pkg(game_dir.c_str(), utf8(p.update).c_str(), cid) ? pkg_title_id(cid) : std::string();
+        const std::string tid = !ps3_vfs_mount_pkg(game_dir.c_str(), utf8_from_path(p.update).c_str(), cid) ? pkg_title_id(cid) : std::string();
         const std::filesystem::path title_dir = game_root / (tid.empty() ? std::string(k_title_id_eu) : tid);
         if (tid.empty()) c.update = { item_state::bad, "Unreadable package" };
         else if (!is_supported_title(tid)) c.update = { item_state::bad, "Wrong game (" + tid + ")" };
@@ -1056,12 +1049,6 @@ bool game_check::ready() const
     return dlc.state != item_state::bad;
 }
 
-bool dlc_blocks(const dlc_status& dlc)
-{
-    return dlc.state == dlc_state::wrong_game || dlc.state == dlc_state::unreadable ||
-           (dlc.given && (dlc.state == dlc_state::missing_rap || dlc.state == dlc_state::wrong_rap));
-}
-
 std::vector<report_line> dlc_report(const game_check& check, const std::vector<report_line>& notes)
 {
     std::vector<report_line> lines = notes;
@@ -1090,7 +1077,7 @@ bool write_file_atomic(const std::filesystem::path& path, std::string_view data)
         const std::string current{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
         if (!in.bad() && current == data) return true;
     }
-    const std::string dst = utf8(path), tmp = dst + ".tmp";
+    const std::string dst = utf8_from_path(path), tmp = dst + ".tmp";
     FILE* f = ps3_utf8_fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
@@ -1151,7 +1138,12 @@ bool pkg_matches_title(const std::filesystem::path& pkg, const std::string& tid)
     if (pkg.empty() || !std::filesystem::is_regular_file(pkg, ec)) return false;
     char ucid[37] = {};
     int has_eboot = 0;
-    return !ps3_vfs_pkg_info(utf8(pkg).c_str(), ucid, &has_eboot) && has_eboot != 0 && pkg_title_id(ucid) == tid;
+    return !ps3_vfs_pkg_info(utf8_from_path(pkg).c_str(), ucid, &has_eboot) && has_eboot != 0 && pkg_title_id(ucid) == tid;
+}
+
+bool dlc_blocks(const dlc_status& dlc)
+{
+    return dlc.state == dlc_state::wrong_game || dlc.state == dlc_state::unreadable || (dlc.given && unlicensed(dlc));
 }
 
 std::vector<report_line> apply_launch_options(const std::filesystem::path& exe, game_paths& paths, const launch_options& opts,
@@ -1232,7 +1224,7 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     }
 
     if (detected_tid.empty()) {
-        std::fprintf(stderr, "Game check failed: No PS3 game found at %s\n", utf8(paths.game).c_str());
+        std::fprintf(stderr, "Game check failed: No PS3 game found at %s\n", utf8_from_path(paths.game).c_str());
         return 6;
     }
     if (!is_supported_title(detected_tid)) {
@@ -1250,10 +1242,8 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
         std::fprintf(stderr, "Update 1.02 check failed: Package is not a valid 1.02 update for game region (%s)\n", detected_tid.c_str());
         return 6;
     }
-    if (!update_matches_region && opts.update.empty()) {
-        if (update_pkg_complete(default_pkg)) {
-            paths.update = default_pkg;
-        } else {
+    if (!update_matches_region) {
+        if (!update_pkg_complete(default_pkg)) {
             std::string error;
             const bool ok = run_with_progress(0.10f, 0.45f, "Downloading official 1.02 update from Sony",
                 [&](std::atomic<float>& p, std::string& err) { return update_download(default_pkg, p, err, nullptr, detected_tid); }, error);
@@ -1261,8 +1251,8 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
                 std::fprintf(stderr, "Failed to download 1.02 update: %s\n", error.c_str());
                 return 4;
             }
-            paths.update = default_pkg;
         }
+        paths.update = default_pkg;
     }
 
     const std::filesystem::path flash = firmware_dir(exe, paths);
@@ -1300,7 +1290,7 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     for (const report_line& line : notes)
         if (line.problem) add_unusable(line.text.substr(0, line.text.find(k_dash)));
     for (const dlc_status& d : m.check.dlcs)
-        if (dlc_blocks(d)) add_unusable(d.name + (d.state == dlc_state::missing_rap || d.state == dlc_state::wrong_rap ? " needs its .rap in " + utf8(d.file.parent_path()) : std::string(" is unusable")));
+        if (dlc_blocks(d)) add_unusable(d.name + (unlicensed(d) ? " needs its .rap in " + utf8_from_path(d.file.parent_path()) : std::string(" is unusable")));
     if (!unusable.empty()) {
         std::fprintf(stderr, "These DLC will not work: %s. Add the missing .rap files, or remove those DLC, then set up again.\n", unusable.c_str());
         return 7;

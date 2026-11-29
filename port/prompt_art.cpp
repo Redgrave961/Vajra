@@ -63,19 +63,24 @@ struct painter {
         return [sd, s = sy, c = cy](float x, float y) { return sd(x, c + (y - c) / s) * s; };
     }
 
+    int advance(uint32_t cp, const std::string& s, size_t next) const
+    {
+        int adv, lsb;
+        stbtt_GetCodepointHMetrics(&f.info, (int)cp, &adv, &lsb);
+        return adv + (next < s.size() ? stbtt_GetCodepointKernAdvance(&f.info, (int)cp, (int)next_cp(s, next)) : 0);
+    }
+
     float units_width(const std::string& s, float& x0) const
     {
         float pen = 0, lo = 1e9f, hi = -1e9f;
         for (size_t i = 0; i < s.size();) {
             const uint32_t cp = next_cp(s, i);
-            int adv, lsb, bx0, by0, bx1, by1;
-            stbtt_GetCodepointHMetrics(&f.info, (int)cp, &adv, &lsb);
+            int bx0, by0, bx1, by1;
             if (stbtt_GetCodepointBox(&f.info, (int)cp, &bx0, &by0, &bx1, &by1)) {
                 lo = std::min(lo, pen + bx0);
                 hi = std::max(hi, pen + bx1);
             }
-            size_t j = i;
-            pen += adv + (j < s.size() ? stbtt_GetCodepointKernAdvance(&f.info, (int)cp, (int)next_cp(s, j)) : 0);
+            pen += advance(cp, s, i);
         }
         x0 = lo > hi ? 0 : lo;
         return lo > hi ? 0 : hi - lo;
@@ -118,10 +123,7 @@ struct painter {
                             text_ink.at(px, py) = std::max(text_ink.at(px, py), bits[(size_t)v * bw + u] / 255.f);
                     }
             }
-            int adv, lsb;
-            stbtt_GetCodepointHMetrics(&f.info, (int)cp, &adv, &lsb);
-            size_t j = i;
-            pen += (adv + (j < s.size() ? stbtt_GetCodepointKernAdvance(&f.info, (int)cp, (int)next_cp(s, j)) : 0)) * scale;
+            pen += advance(cp, s, i) * scale;
         }
     }
 
@@ -305,12 +307,13 @@ void encode_alpha(const uint8_t* a, uint8_t* out)
             mid_hi = std::max(mid_hi, (int)a[i]);
         }
     }
+    const int mid_top = mid_hi == mid_lo ? std::min(mid_lo + 1, 255) : mid_hi;
     uint64_t eight_bits = 0, six_bits = 0;
     const int eight = hi > lo ? build(hi, lo, false, eight_bits) : 0;
-    const int six = mid_lo <= mid_hi && hi > lo ? build(mid_lo, mid_hi == mid_lo ? std::min(mid_lo + 1, 255) : mid_hi, true, six_bits) : 1 << 30;
+    const int six = mid_lo <= mid_hi && hi > lo ? build(mid_lo, mid_top, true, six_bits) : 1 << 30;
     const bool use_six = six < eight;
     out[0] = (uint8_t)(use_six ? mid_lo : hi);
-    out[1] = (uint8_t)(use_six ? (mid_hi == mid_lo ? std::min(mid_lo + 1, 255) : mid_hi) : lo);
+    out[1] = (uint8_t)(use_six ? mid_top : lo);
     const uint64_t bits = use_six ? six_bits : eight_bits;
     for (int k = 0; k < 6; k++) out[2 + k] = (uint8_t)(bits >> (8 * k));
 }

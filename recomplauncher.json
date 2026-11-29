@@ -108,9 +108,10 @@
     {
       "id": "resolution",
       "label": "Resolution",
-      "help": "Internal rendering resolution. 720p is the PlayStation 3 original.",
+      "help": "Internal rendering resolution. Native follows your display, including 16:10 and ultrawide. 720p is the PlayStation 3 original.",
       "group": "Graphics",
       "choices": [
+        { "label": "Native (match display)", "set": { "resolution": "native" } },
         { "label": "720p (1280x720)", "set": { "resolution": "1280x720" } },
         { "label": "900p (1600x900)", "set": { "resolution": "1600x900" } },
         { "label": "1080p (1920x1080)", "set": { "resolution": "1920x1080" } },
@@ -118,7 +119,7 @@
         { "label": "1800p (3200x1800)", "set": { "resolution": "3200x1800" } },
         { "label": "4K (3840x2160)", "set": { "resolution": "3840x2160" } }
       ],
-      "defaults": { "resolution": "1920x1080" }
+      "defaults": { "resolution": "native" }
     },
     {
       "id": "frame_rate",
@@ -159,7 +160,7 @@
     {
       "id": "rcas_sharpness",
       "label": "RCAS Sharpness",
-      "help": "Robust Contrast-Adaptive Sharpening strength (0% disables RCAS).",
+      "help": "Robust Contrast-Adaptive Sharpening for the FSR and DLSS modes (0% disables it).",
       "group": "Graphics",
       "slider": {
         "key": "rcas_sharpness",

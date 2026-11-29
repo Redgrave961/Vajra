@@ -47,8 +47,8 @@ extern "C" {
 uint8_t* vm_base = nullptr;
 extern uint32_t ppu_vm_size;
 extern const char* ppu_vfs_root;
-extern uint32_t g_last_hle_nid;
-extern const char* g_last_hle_name;
+extern constinit thread_local uint32_t g_last_hle_nid;
+extern constinit thread_local const char* g_last_hle_name;
 extern const char* ppu_hle_inflight_name(unsigned tid);
 #ifdef ASURA_PGO_GEN
 int __llvm_profile_write_file(void);
@@ -127,51 +127,41 @@ const char* env_os(const char* name)
     return v;
 }
 
+env_slot* env_find(const char* name, std::memory_order order, env_slot** empty = nullptr)
+{
+    constexpr unsigned mask = std::size(g_env) - 1;
+    for (unsigned i = env_hash(name) & mask, n = 0; n <= mask; n++, i = (i + 1) & mask) {
+        const char* k = g_env[i].key.load(order);
+        if (!k) {
+            if (empty) *empty = &g_env[i];
+            return nullptr;
+        }
+        if (!_stricmp(k, name)) return &g_env[i];
+    }
+    return nullptr;
+}
+
 void env_cache_update(const char* name)
 {
     if (!name || !*name) return;
-    constexpr unsigned mask = 1023;
-    const unsigned h = env_hash(name);
     AcquireSRWLockExclusive(&g_env_lock);
-    for (unsigned i = h & mask, n = 0; n <= mask; n++, i = (i + 1) & mask) {
-        const char* k = g_env[i].key.load(std::memory_order_relaxed);
-        if (!k) break;
-        if (!_stricmp(k, name)) {
-            g_env[i].value.store(env_os(name), std::memory_order_release);
-            break;
-        }
-    }
+    if (env_slot* s = env_find(name, std::memory_order_relaxed)) s->value.store(env_os(name), std::memory_order_release);
     ReleaseSRWLockExclusive(&g_env_lock);
 }
 
 char* __cdecl cached_getenv(const char* name)
 {
     if (!name || !*name) return nullptr;
-    constexpr unsigned mask = 1023;
-    const unsigned h = env_hash(name);
-    for (unsigned i = h & mask, n = 0; n <= mask; n++, i = (i + 1) & mask) {
-        const char* k = g_env[i].key.load(std::memory_order_acquire);
-        if (!k) break;
-        if (!_stricmp(k, name)) return const_cast<char*>(g_env[i].value.load(std::memory_order_acquire));
-    }
+    if (env_slot* s = env_find(name, std::memory_order_acquire)) return const_cast<char*>(s->value.load(std::memory_order_acquire));
     AcquireSRWLockExclusive(&g_env_lock);
-    const char* value = nullptr;
-    unsigned i = h & mask, n = 0;
-    bool found = false;
-    for (; n <= mask; n++, i = (i + 1) & mask) {
-        const char* k = g_env[i].key.load(std::memory_order_relaxed);
-        if (!k) break;
-        if (!_stricmp(k, name)) {
-            value = g_env[i].value.load(std::memory_order_relaxed);
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
+    env_slot* empty = nullptr;
+    const char* value;
+    if (env_slot* s = env_find(name, std::memory_order_relaxed, &empty)) value = s->value.load(std::memory_order_relaxed);
+    else {
         value = env_os(name);
-        if (n <= mask) {
-            g_env[i].value.store(value, std::memory_order_relaxed);
-            g_env[i].key.store(_strdup(name), std::memory_order_release);
+        if (empty) {
+            empty->value.store(value, std::memory_order_relaxed);
+            empty->key.store(_strdup(name), std::memory_order_release);
         }
     }
     ReleaseSRWLockExclusive(&g_env_lock);
@@ -370,8 +360,8 @@ void debug_console(const char* path)
         unsigned a = 0, b = 0;
         std::fprintf(o, "> %s\n", cmd);
         if (!std::strcmp(cmd, "stat")) {
-            std::fprintf(o, "  uptime   %.1f s\n  flips    %u\n  last HLE 0x%08X (%s)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
-                         rsx_core_frames_presented(), g_last_hle_nid, g_last_hle_name ? g_last_hle_name : "");
+            std::fprintf(o, "  uptime   %.1f s\n  flips    %u\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+                         rsx_core_frames_presented());
         } else if (!std::strcmp(cmd, "threads")) {
             for (unsigned t = 0; t < 64u; t++)
                 if (const char* name = ppu_hle_inflight_name(t)) std::fprintf(o, "  guest tid %u in %s\n", t, name);
