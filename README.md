@@ -3,8 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>An unofficial native PC port of <em>Asura's Wrath</em> (PS3)</strong><br/>
-  Windows &amp; Linux · Vulkan
+  <strong>An unofficial native PC port of <em>Asura's Wrath</em> (PS3)</strong>
 </p>
 
 <p align="center">
