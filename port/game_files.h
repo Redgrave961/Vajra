@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 inline constexpr const char* k_dash = " \xE2\x80\x94 ";
@@ -38,8 +39,13 @@ struct dlc_status {
 };
 
 struct report_line {
-    std::string text;
-    bool problem = false;
+    report_line(std::string t, std::string d, item_state st, std::string src = {})
+        : title(std::move(t)), detail(std::move(d)), state(st), source(std::move(src)) {}
+    std::string title, detail;
+    item_state state;
+    std::string source;
+    std::string text() const { return detail.empty() ? title : title + k_dash + detail; }
+    bool problem() const { return state == item_state::bad; }
 };
 
 struct game_check {

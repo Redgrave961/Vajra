@@ -119,6 +119,13 @@ inline void run(void (*body)(ppu_context*), ppu_context* ctx)
     drain(ctx);
 }
 
+inline void call(ppu_context* ctx, uint64_t sp, uint64_t lr, void (*fn)(ppu_context*))
+{
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+    run(fn, ctx);
+}
+
 inline void guest_icall(ppu_context* ctx)
 {
     const uint32_t d = (uint32_t)ctx->ctr - ppu_exec_lo;

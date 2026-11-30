@@ -38,9 +38,6 @@ const uint8_t k_erk[32] = { 0xA9, 0x78, 0x18, 0xBD, 0x19, 0x3A, 0x67, 0xA1, 0x6F
                             0x56, 0x40, 0x93, 0x8D, 0x4D, 0xBC, 0xB2, 0xCB, 0x52, 0xC5, 0xA2, 0xF8, 0xB0, 0x2B, 0x10, 0x31 };
 const uint8_t k_riv[16] = { 0x4A, 0xCE, 0xF0, 0x12, 0x24, 0xFB, 0xEE, 0xDF, 0x82, 0x45, 0xF8, 0xFF, 0x10, 0x21, 0x1E, 0x6E };
 
-uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-uint64_t be64(const uint8_t* p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
-
 struct tar_entry {
     std::string name;
     uint64_t size;
@@ -59,7 +56,7 @@ bool tar_header(const uint8_t* h, tar_entry& e)
 PS3_AES_TARGET bool unpack(const std::vector<uint8_t>& s, std::vector<uint8_t>& tar)
 {
     if (s.size() < 0x20 || std::memcmp(s.data(), "SCE", 4)) return false;
-    const uint64_t meta = 0x20 + (uint64_t)be32(s.data() + 0x0C), hlen = be64(s.data() + 0x10);
+    const uint64_t meta = 0x20 + (uint64_t)ps3_be32(s.data() + 0x0C), hlen = ps3_be64(s.data() + 0x10);
     if (hlen > s.size() || meta + 0x40 + 0x20 > hlen) return false;
     ps3_aes_key key;
     uint8_t info[0x40];
@@ -68,12 +65,12 @@ PS3_AES_TARGET bool unpack(const std::vector<uint8_t>& s, std::vector<uint8_t>& 
     std::vector<uint8_t> h(hlen - meta - 0x40);
     ps3_aes128_init(&key, info);
     ps3_aes_ctr(&key, info + 0x20, 0, s.data() + meta + 0x40, h.data(), h.size());
-    const uint32_t sections = be32(h.data() + 0x0C), keys = be32(h.data() + 0x10);
+    const uint32_t sections = ps3_be32(h.data() + 0x0C), keys = ps3_be32(h.data() + 0x10);
     const uint64_t key_base = 0x20 + (uint64_t)sections * 0x30;
     if (sections < 3 || key_base + (uint64_t)keys * 16 > h.size()) return false;
     const uint8_t* sec = h.data() + 0x20 + 2 * 0x30;
-    const uint64_t off = be64(sec), len = be64(sec + 8);
-    const uint32_t enc = be32(sec + 0x20), key_idx = be32(sec + 0x24), iv_idx = be32(sec + 0x28), comp = be32(sec + 0x2C);
+    const uint64_t off = ps3_be64(sec), len = ps3_be64(sec + 8);
+    const uint32_t enc = ps3_be32(sec + 0x20), key_idx = ps3_be32(sec + 0x24), iv_idx = ps3_be32(sec + 0x28), comp = ps3_be32(sec + 0x2C);
     if (off > s.size() || len > s.size() - off || len > (uint64_t)(INT32_MAX / 4) || (enc == 3 && (key_idx >= keys || iv_idx >= keys))) return false;
     std::vector<uint8_t> data(s.begin() + (ptrdiff_t)off, s.begin() + (ptrdiff_t)(off + len));
     if (enc == 3) {
@@ -112,12 +109,12 @@ bool firmware_extract(const std::filesystem::path& pup, const std::filesystem::p
         return false;
     }
     uint64_t start = 0, length = 0;
-    for (uint64_t i = 0, n = be64(head + 0x18); i < n && in; i++) {
+    for (uint64_t i = 0, n = ps3_be64(head + 0x18); i < n && in; i++) {
         uint8_t e[0x20];
         if (!in.read(reinterpret_cast<char*>(e), sizeof e)) break;
-        if (be64(e) == 0x300) {
-            start = be64(e + 8);
-            length = be64(e + 0x10);
+        if (ps3_be64(e) == 0x300) {
+            start = ps3_be64(e + 8);
+            length = ps3_be64(e + 0x10);
         }
     }
     if (!in || !length) {

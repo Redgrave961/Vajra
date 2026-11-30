@@ -851,96 +851,17 @@ def prompt_input(g):
     ret(g, result)
 
 
-TITLE_SEL_FIRST = 32
-TITLE_SEL_PITCH = 35
-TITLE_SEL_MAX = 5
-
-
-def title_clear_select(g):
-    g.emit(setm(THIS, 'm_pcQuit', False))
-    g.stmt(call(THIS, 'PCOpt_ClearSelect'))
-
-
-def title_ensure_quit(g):
-    sel = get(MENU, 'TitleSelector')
-    n = R(2)
-
-    def layout_select(g):
-        g.stmt(store(n, get(THIS, 'm_items', 'length')))
-        if_(g, less(TITLE_SEL_MAX, n),
-            lambda g: (
-                g.emit(setm(THIS, 'm_addY', TITLE_SEL_PITCH)),
-                g.emit(setm(get(var('_root'), 'mcInst_Main', 'mcInst_Select'), '_y',
-                            div(mul(sub(TITLE_SEL_MAX, n), TITLE_SEL_PITCH), 2))),
-            ),
-            lambda g: (
-                g.emit(setm(THIS, 'm_addY', 0)),
-                if_(g, less(3, n), lambda g: g.emit(setm(get(var('_root'), 'mcInst_Main', 'mcInst_Select'), '_y', 0))),
-            ))
-        g.stmt(call(THIS, 'SetCursor', get(THIS, 'm_cursor')))
-        g.stmt(call(THIS, 'MoveCursor'))
-
-    def add_quit(g):
-        g.emit(setm(THIS, 'm_pcQuit', True))
-        g.stmt(call(THIS, 'AddSelect',
-                    text('Menu.TitleMenu.Exit'), 'PCOpt_Quit', True,
-                    text('Menu.TitleMenu.ExitHelp'), False, '',
-                    'Q', text('Menu.TitleMenu.ExitMsg'), True))
-        if_(g, eq(get(THIS, 'm_state'), get(sel, 'STATE_SELECT')), layout_select)
-
-    if_(g, land(less(0, get(THIS, 'm_items', 'length')), (g_not, get(THIS, 'm_pcQuit'))), add_quit)
-
-
-def title_add_select(g):
-    args = [R(k) for k in range(2, 11)]
-    slot, mc = R(11), R(12)
-    g.stmt(store(slot, add('mcInst_Sel', add(get(THIS, 'm_itemNum'), 1))))
-
-    def create_slot(g):
-        g.stmt(store(mc, call(THIS, 'attachMovie', 'mc_selectItem', slot, call(THIS, 'getNextHighestDepth'))))
-        g.emit(setm(mc, '_x', 0))
-        g.emit(setm(mc, '_y', add(TITLE_SEL_FIRST, mul(get(THIS, 'm_itemNum'), TITLE_SEL_PITCH))))
-
-    if_(g, eq(member(THIS, slot), UNDEFINED), create_slot)
-    if_(g, eq(args[1], 'OnPressExit'), lambda g: (
-        g.stmt(store(args[1], 'PCOpt_Quit')),
-        g.emit(setm(THIS, 'm_pcQuit', True)),
-    ))
-    ret(g, call(THIS, 'PCOpt_AddSelect', *args))
-
-
-def title_change_state(g):
-    state = R(2)
-    sel = get(MENU, 'TitleSelector')
-
-    def on_select(g):
-        g.stmt(call(THIS, 'PCOpt_EnsureQuit'))
-        if_(g, less(TITLE_SEL_MAX, get(THIS, 'm_items', 'length')),
-            lambda g: g.emit(setm(THIS, 'm_addY', TITLE_SEL_PITCH)),
-            lambda g: g.emit(setm(THIS, 'm_addY', 0)))
-
-    if_(g, eq(state, get(sel, 'STATE_SELECT')), on_select)
-    g.stmt(call(THIS, 'PCOpt_ChangeState', state))
-
-
-def title_enter_frame(g):
-    if_(g, eq(get(THIS, 'm_state'), get(MENU, 'TitleSelector', 'STATE_SELECT')),
-        lambda g: g.stmt(call(THIS, 'PCOpt_EnsureQuit')))
-    g.stmt(call(THIS, 'PCOpt_onEnterFrame'))
+def title_set_cursor(g):
+    g.stmt(call(get(THIS, 'm_instSelect', 'mcInst_Select'), 'AddSelect',
+                text('Menu.TitleMenu.Exit'), 'PCOpt_Quit', True,
+                text('Menu.TitleMenu.ExitHelp'), False, '',
+                'Q', text('Menu.TitleMenu.ExitMsg'), True))
+    g.stmt(call(THIS, 'PCOpt_SetCursor', R(2)))
 
 
 def title_start_extra(g):
-    wrap(g, MENU, 'TitleSelector', 'ClearSelect')
-    method(g, MENU, 'TitleSelector', 'ClearSelect', [], 2, title_clear_select)
-    method(g, MENU, 'TitleSelector', 'PCOpt_EnsureQuit', [], 3, title_ensure_quit)
-    wrap(g, MENU, 'TitleSelector', 'AddSelect')
-    method(g, MENU, 'TitleSelector', 'AddSelect',
-           ['Text', 'selectFunc', 'bEnable', 'helpText', 'bNew', 'LabelName', 'DType', 'DMsg', 'bClose'],
-           13, title_add_select)
-    wrap(g, MENU, 'TitleSelector', 'ChangeState')
-    method(g, MENU, 'TitleSelector', 'ChangeState', ['State'], 3, title_change_state)
-    wrap(g, MENU, 'TitleSelector', 'onEnterFrame')
-    method(g, MENU, 'TitleSelector', 'onEnterFrame', [], 2, title_enter_frame)
+    wrap(g, MENU, 'TitleMenu', 'SetCursor')
+    method(g, MENU, 'TitleMenu', 'SetCursor', ['Cursor'], 3, title_set_cursor)
 
 
 def start_tags(page, cls, name, params, path, resize, prompt, extra=None):

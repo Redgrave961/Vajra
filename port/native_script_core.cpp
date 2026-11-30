@@ -78,7 +78,7 @@ struct Vm {
         vm_write64_mm(mm(), a, v);
     }
 
-    void frame(uint32_t sp, uint32_t size, uint64_t) const
+    void frame(uint32_t sp, uint32_t size) const
     {
         fw64(sp - size, sp);
     }
@@ -98,8 +98,7 @@ struct Vm {
         ((*r++ = (uint64_t)a), ...);
         ctx->gpr[1] = sp;
         ctx->lr = lr;
-        fn(ctx);
-        drain(ctx);
+        run(fn, ctx);
         return (uint32_t)ctx->gpr[3];
     }
 
@@ -281,16 +280,11 @@ uint32_t find_checked(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint64_t
             slot = { state, cls, found, v.fr32(found + 0x28), v.fr32(found + 0x34), cls_outer, state_outer, name, cls_name, state_name };
         return found;
     }
-    const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
-    v.w32(f + 0x38, (uint32_t)(name >> 32));
-    v.w32(f + 0x3C, (uint32_t)name);
-    v.w64(sp0 + 0x38, name);
     return v.call(sp0, lr0, func_000D78A0_lifted, self, name, global);
 }
 
 template <bool Lazy>
-inline void copy_value_impl(Vm& v, uint32_t sp, uint64_t lr0, uint64_t lr, uint32_t prop, uint32_t result, uint32_t addr)
+inline void copy_value_impl(Vm& v, uint32_t sp, uint64_t lr, uint32_t prop, uint32_t result, uint32_t addr)
 {
     const uint32_t vt = v.fr32(prop);
     const uint32_t vs = (vt >> 4) & 15u;
@@ -309,7 +303,7 @@ inline void copy_value_impl(Vm& v, uint32_t sp, uint64_t lr0, uint64_t lr, uint3
         return;
     }
     if constexpr (Lazy) {
-        v.frame(sp, 0x70, lr0);
+        v.frame(sp, 0x70);
         v.icall(sp - 0x70, lr, fn, prop, result, addr, 0, 0, 0);
     } else {
         v.icall(sp, lr, fn, prop, result, addr, 0, 0, 0);
@@ -318,12 +312,12 @@ inline void copy_value_impl(Vm& v, uint32_t sp, uint64_t lr0, uint64_t lr, uint3
 
 void copy_value_fast(Vm& v, uint32_t sp, uint64_t lr, uint32_t prop, uint32_t result, uint32_t addr)
 {
-    copy_value_impl<false>(v, sp, 0, lr, prop, result, addr);
+    copy_value_impl<false>(v, sp, lr, prop, result, addr);
 }
 
-void copy_value_lazy(Vm& v, uint32_t sp0, uint64_t lr0, uint64_t lr, uint32_t prop, uint32_t result, uint32_t addr)
+void copy_value_lazy(Vm& v, uint32_t sp0, uint64_t lr, uint32_t prop, uint32_t result, uint32_t addr)
 {
-    copy_value_impl<true>(v, sp0, lr0, lr, prop, result, addr);
+    copy_value_impl<true>(v, sp0, lr, prop, result, addr);
 }
 
 void call_native(Vm& v, uint32_t sp, uint64_t lr, uint32_t self, uint32_t function, uint32_t stack, uint32_t result)
@@ -484,10 +478,10 @@ void call_script(Vm& v, uint32_t f, uint32_t self, uint32_t stack, uint32_t resu
     }
 }
 
-void call_function(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result, uint32_t function)
+void call_function(Vm& v, uint32_t sp0, uint32_t self, uint32_t stack, uint32_t result, uint32_t function)
 {
     const uint32_t f = sp0 - 0x940;
-    v.frame(sp0, 0x940, lr0);
+    v.frame(sp0, 0x940);
     const uint32_t watch = pc_options_call(self, function);
     if (v.fr16(function + 0x78)) {
         call_native(v, f, 0x000407C4, self, function, stack, result);
@@ -524,10 +518,10 @@ bool probing(Vm& v, uint32_t f, uint32_t self, uint32_t node)
     return !state || (v.fr32(state + 0x2C) & (1u << (index - 0x12C)));
 }
 
-void process_internal(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void process_internal(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t node = v.fr32(stack + 0x10);
     const uint32_t single = v.fr32(node + 0x74) & 0x20;
     const uint32_t locals = v.fr32(stack + 0x1C);
@@ -548,7 +542,7 @@ void process_internal(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t
                 }
                 v.fw32(stack + 0x18, code + 2);
                 step(v, f, 0x00040458, obj, stack, result, v.fr8(code + 1));
-                assists_post(assist, self, node, locals, result);
+                assists_post(assist, self, result);
             }
             if (single) v.fw64(self + 8, v.fr64(self + 8) & ~2ull);
             return;
@@ -560,23 +554,23 @@ void process_internal(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t
     }
 }
 
-void named_call(Vm& v, uint32_t sp0, uint32_t self, uint32_t stack, uint32_t result, uint64_t global, uint64_t lr_find, uint64_t lr_call)
+void named_call(Vm& v, uint32_t sp0, uint32_t self, uint32_t stack, uint32_t result, uint64_t global, uint64_t lr_find)
 {
     const uint32_t f = sp0 - 0x90;
     const uint32_t code = v.fr32(stack + 0x18);
     const uint64_t name = v.fr64(code);
     v.fw32(stack + 0x18, code + 8);
-    call_function(v, f, lr_call, self, stack, result, find_checked(v, f, lr_find, self, name, global));
+    call_function(v, f, self, stack, result, find_checked(v, f, lr_find, self, name, global));
 }
 
 void virtual_function(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    named_call(v, sp0, self, stack, result, 0, 0x00047A60, 0x00047A74);
+    named_call(v, sp0, self, stack, result, 0, 0x00047A60);
 }
 
 void global_function(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    named_call(v, sp0, self, stack, result, 1, 0x00047B4C, 0x00047B60);
+    named_call(v, sp0, self, stack, result, 1, 0x00047B4C);
 }
 
 void final_function(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
@@ -584,10 +578,10 @@ void final_function(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack
     const uint32_t code = v.fr32(stack + 0x18);
     const uint32_t function = (uint32_t)v.fr64(code);
     v.fw32(stack + 0x18, code + 8);
-    call_function(v, sp0 - 0x70, 0x00047AB4, self, stack, result, function);
+    call_function(v, sp0 - 0x70, self, stack, result, function);
 }
 
-void variable(Vm& v, uint32_t sp0, uint64_t lr0, uint64_t lr, uint32_t stack, uint32_t result, uint32_t base, uint32_t object)
+void variable(Vm& v, uint32_t sp0, uint64_t lr, uint32_t stack, uint32_t result, uint32_t base, uint32_t object)
 {
     const uint32_t code = v.fr32(stack + 0x18);
     const uint32_t prop = (uint32_t)v.fr64(code);
@@ -606,20 +600,20 @@ void variable(Vm& v, uint32_t sp0, uint64_t lr0, uint64_t lr, uint32_t stack, ui
         v.w32(k_prop_object, object);
         v.w32(k_prop_addr, addr);
     }
-    if (result) copy_value_lazy(v, sp0, lr0, lr, prop, result, addr);
+    if (result) copy_value_lazy(v, sp0, lr, prop, result, addr);
 }
 
-void local_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void local_variable(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
-    variable(v, sp0, lr0, 0x0004147C, stack, result, v.fr32(stack + 0x1C), 0);
+    variable(v, sp0, 0x0004147C, stack, result, v.fr32(stack + 0x1C), 0);
 }
 
-void instance_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void instance_variable(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    variable(v, sp0, lr0, 0x00041514, stack, result, self, self);
+    variable(v, sp0, 0x00041514, stack, result, self, self);
 }
 
-void local_out_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void local_out_variable(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t code = v.fr32(stack + 0x18);
     const uint32_t prop = (uint32_t)v.fr64(code);
@@ -630,12 +624,12 @@ void local_out_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t st
     while (v.fr32(out) != prop) out = v.fr32(out + 8);
     const uint32_t addr = v.fr32(out + 4);
     v.fw32(k_prop_addr, addr);
-    if (result) copy_value_lazy(v, sp0, lr0, 0x00041AC8, prop, result, addr);
+    if (result) copy_value_lazy(v, sp0, 0x00041AC8, prop, result, addr);
 }
 
-void bool_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void bool_variable(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     const uint32_t code = v.fr32(stack + 0x18);
     v.fw32(stack + 0x18, code + 1);
     const uint32_t prop = (uint32_t)v.fr64(code + 1);
@@ -647,10 +641,10 @@ void bool_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t st
     v.fw32(result, addr && (v.fr32(addr) & v.fr32(prop + 0x64)) ? 1 : 0);
 }
 
-void struct_member(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void struct_member(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t code = v.r32(stack + 0x18);
     v.w32(stack + 0x18, code + 8);
     const uint32_t member = (uint32_t)v.r64(code);
@@ -845,7 +839,7 @@ void dyn_element(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stac
         return;
     }
     const uint32_t f = sp0 - 0x100;
-    v.frame(sp0, 0x100, lr0);
+    v.frame(sp0, 0x100);
     arg0(v, f, 0x00042324, stack, f + 0x90);
     v.w32(k_property, 0);
     next(v, f, 0x0004237C, self, stack, 0);
@@ -867,9 +861,9 @@ void dyn_element(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stac
     if (result) v.vcall(f, 0x00042A04, inner, 0x158, result, at, 0, 0, 0);
 }
 
-void dyn_length(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_length(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    v.frame(sp0, 0x80, lr0);
+    v.frame(sp0, 0x80);
     v.w32(k_property, 0);
     next(v, sp0 - 0x80, 0x00042AC4, self, stack, 0);
     v.w32(k_prop_object, self);
@@ -879,10 +873,10 @@ void dyn_length(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack
     else v.w32(k_runtime_flags, v.r32(k_runtime_flags) | 1);
 }
 
-void jump_if_not(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void jump_if_not(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     const uint32_t code = v.fr32(stack + 0x18);
     const uint32_t obj = v.fr32(stack + 0x14);
     const uint32_t offset = v.fr16(code);
@@ -925,10 +919,10 @@ void let_array(Vm& v, uint32_t f, uint32_t stack, uint32_t addr, uint32_t flags)
     dyn_shrink(v, f, addr, (uint32_t)len, elem, 0x00046F94, 0x00046FC8);
 }
 
-void let(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void let(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.fw32(k_prop_addr, 0);
     arg(v, f, 0x00046C6C, stack, 0);
     uint32_t addr = v.fr32(k_prop_addr);
@@ -949,10 +943,10 @@ void let(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
     arg(v, f, 0x00046E7C, stack, addr);
 }
 
-void let_bool(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void let_bool(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     v.w32(k_prop_addr, 0);
     v.w32(k_property, 0);
     v.w32(k_prop_object, 0);
@@ -1031,10 +1025,10 @@ void context_none(Vm& v, uint32_t f, uint32_t stack, uint32_t result)
     if (result) v.zero(f, 0x000477B8, result, n);
 }
 
-void context(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void context(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.fw32(k_property, 0);
     v.fw32(f + 0x70, 0);
     next(v, f, 0x00047640, self, stack, f + 0x70);
@@ -1045,9 +1039,9 @@ void context(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, u
     step(v, f, 0x000478AC, target, stack, result, v.fr8(code + 0xB));
 }
 
-void primitive_cast(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void primitive_cast(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
-    v.frame(sp0, 0x70, lr0);
+    v.frame(sp0, 0x70);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t object = v.r32(stack + 0x14);
     v.w32(stack + 0x18, code + 1);
@@ -1063,7 +1057,7 @@ void dynamic_cast_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t 
         return;
     }
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t object = v.r32(stack + 0x14);
     v.w32(f + 0x90, 0);
     v.w32(stack + 0x18, code + 9);
@@ -1074,10 +1068,10 @@ void dynamic_cast_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t 
     v.w32(result, obj);
 }
 
-void case_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void case_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x470;
-    v.frame(sp0, 0x470, lr0);
+    v.frame(sp0, 0x470);
     const uint32_t code = v.r32(stack + 0x18);
     v.w32(stack + 0x18, code + 2);
     if (v.r16(code) == 0xFFFF) return;
@@ -1089,9 +1083,9 @@ void case_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
 }
 
 template <uint32_t page, uint64_t ret>
-void extended(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void extended(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    v.frame(sp0, 0x70, lr0);
+    v.frame(sp0, 0x70);
     const uint32_t code = v.r32(stack + 0x18);
     v.w32(stack + 0x18, code + 1);
     step(v, sp0 - 0x70, ret, self, stack, result, page * 0x100 + v.r8(code));
@@ -1193,20 +1187,20 @@ void int_const_byte(Vm& v, uint32_t, uint64_t, uint32_t, uint32_t stack, uint32_
 }
 
 template <uint64_t lr_a, uint32_t (*op)(uint32_t)>
-void unary(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void unary(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, lr_a, stack, f + 0x70);
     finish(v, stack);
     v.w32(result, op(v.r32(f + 0x70)));
 }
 
 template <uint64_t lr_a, uint64_t lr_b, uint32_t (*op)(uint32_t, uint32_t)>
-void binary(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void binary(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, lr_a, stack, f + 0x70);
     arg0(v, f, lr_b, stack, f + 0x74);
     finish(v, stack);
@@ -1214,10 +1208,10 @@ void binary(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_
 }
 
 template <uint64_t lr_a, uint64_t lr_b, uint64_t lr_c, uint32_t (*op)(uint32_t, uint32_t, uint32_t)>
-void ternary(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void ternary(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     arg0(v, f, lr_a, stack, f + 0x70);
     arg0(v, f, lr_b, stack, f + 0x74);
     arg0(v, f, lr_c, stack, f + 0x78);
@@ -1226,10 +1220,10 @@ void ternary(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
 }
 
 template <uint64_t lr_a, uint64_t lr_b, bool equal>
-void bool_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void bool_compare(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, lr_a, stack, f + 0x70);
     v.w32(f + 0x74, 0);
     v.w32(f + 0x70, v.r32(f + 0x70) != 0);
@@ -1239,10 +1233,10 @@ void bool_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, u
 }
 
 template <uint64_t lr_a, uint64_t lr_b, bool any>
-void short_circuit(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void short_circuit(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, lr_a, stack, f + 0x70);
     const uint32_t a = v.r32(f + 0x70);
     const uint32_t code = v.r32(stack + 0x18);
@@ -1272,10 +1266,10 @@ uint32_t lvalue(Vm& v, uint32_t f, uint64_t lr, uint64_t lr_dirty, uint32_t stac
 }
 
 template <uint64_t lr_a, uint64_t lr_dirty, uint32_t delta, bool post>
-void crement(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void crement(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     v.w32(f + 0x70, 0);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, lr_a, lr_dirty, stack, f + 0x70);
@@ -1286,10 +1280,10 @@ void crement(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
 }
 
 template <uint64_t lr_a, uint64_t lr_dirty, uint64_t lr_b, uint32_t (*op)(uint32_t, uint32_t)>
-void compound(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void compound(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, lr_a, lr_dirty, stack, f + 0x70);
@@ -1300,10 +1294,10 @@ void compound(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint3
     v.w32(result, value);
 }
 
-void add_vector_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void add_vector_to(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, 0x00050074, 0x000500A4, stack, f + 0x70);
     arg(v, f, 0x00050104, stack, f + 0x7C);
@@ -1321,10 +1315,10 @@ void add_vector_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
 }
 
 template <uint64_t lr_a, uint64_t lr_b, uint64_t lr_log>
-void divide_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void divide_float(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const double zero = lfs(v.r32(k_float_zero));
     arg0(v, f, lr_a, stack, f + 0x70);
     arg0(v, f, lr_b, stack, f + 0x74);
@@ -1335,10 +1329,10 @@ void divide_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, u
     v.w32(result, stfs(fdivs(lfs(v.r32(f + 0x70)), lfs(v.r32(f + 0x74)))));
 }
 
-void divide_vector(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void divide_vector(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     arg(v, f, 0x000514C0, stack, f + 0x74);
     const double zero = lfs(v.r32(k_vector_divide));
     arg0(v, f, 0x00051528, stack, f + 0x70);
@@ -1351,10 +1345,10 @@ void divide_vector(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
 }
 
 template <uint64_t lr_a, uint64_t lr_b, uint32_t first, uint32_t second, void (*op)(Vm&, uint32_t, uint32_t, uint32_t)>
-void vector_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void vector_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     if (first == 0x70 && second == 0x74) v.w32(f + 0x70, 0);
     arg(v, f, lr_a, stack, f + first);
     if (first == 0x74) v.w32(f + 0x70, 0);
@@ -1396,20 +1390,20 @@ bool same_vector(Vm& v, uint32_t a, uint32_t b)
 void vequal(Vm& v, uint32_t a, uint32_t b, uint32_t result) { v.w32(result, same_vector(v, a, b)); }
 void vunequal(Vm& v, uint32_t a, uint32_t b, uint32_t result) { v.w32(result, !same_vector(v, a, b)); }
 
-void negate_vector(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void negate_vector(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg(v, f, 0x00051A5C, stack, f + 0x70);
     finish(v, stack);
     for (uint32_t i = 0; i < 12; i += 4) v.w32(result + i, stfs(-lfs(v.r32(f + 0x70 + i))));
 }
 
 template <uint64_t lr_a, uint64_t lr_b, bool equal>
-void name_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void name_compare(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     arg(v, f, lr_a, stack, f + 0x70);
@@ -1480,10 +1474,10 @@ void drop(Vm& v, uint32_t sp, uint32_t at, uint64_t lr)
     }
 }
 
-void end_of_script(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void end_of_script(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const uint32_t log = v.r32(k_log);
     v.call(f, 0x00045DCC, func_000BD3C4, f + 0x70, v.r32(stack + 0x10), 0);
     const uint32_t node = text(v, f + 0x70);
@@ -1493,10 +1487,10 @@ void end_of_script(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
     drop(v, f, f + 0x70, 0x00045E70);
 }
 
-void iterator_pop(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void iterator_pop(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const uint32_t log = v.r32(k_log);
     v.call(f, 0x00045F6C, func_000BD3C4, f + 0x70, v.r32(stack + 0x10), 0);
     const uint32_t offset = v.r32(stack + 0x18) - v.r32(v.r32(stack + 0x10) + 0x4C);
@@ -1504,16 +1498,16 @@ void iterator_pop(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, u
     drop(v, f, f + 0x70, 0x00045FC8);
 }
 
-void undefined_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void undefined_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
-    v.frame(sp0, 0x70, lr0);
+    v.frame(sp0, 0x70);
     v.call(sp0 - 0x70, 0x000413D4, func_000AA46C, stack, 0x2F9, 0x0160AA54, v.r8(v.r32(stack + 0x18) - 1));
 }
 
-void return_nothing(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void return_nothing(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x80;
-    v.frame(sp0, 0x80, lr0);
+    v.frame(sp0, 0x80);
     v.call(f, 0x00045EBC, func_000AA46C, stack, 0x301, 0x0160AEE8);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t prop = (uint32_t)v.r64(code);
@@ -1542,10 +1536,10 @@ void str_take(Vm& v, uint32_t f, uint32_t dst, uint32_t slot, uint32_t data, uin
     if (data) v.call(f, lr_free, func_0002ADF0, data);
 }
 
-void string_const(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void string_const(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x1C0;
-    v.frame(sp0, 0x1C0, lr0);
+    v.frame(sp0, 0x1C0);
     const uint32_t src = v.r32(stack + 0x18);
     const uint32_t len = src && v.r8(src) ? v.call(f, 0x00049090, func_00F2C3E8, src) + 1 : 0;
     uint32_t data = 0;
@@ -1568,10 +1562,10 @@ void string_const(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, u
     v.w32(stack + 0x18, code + 1);
 }
 
-void unicode_string_const(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void unicode_string_const(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     const uint32_t src = v.r32(stack + 0x18);
     const uint32_t len = str_chars(v, f, src, 0x000492A8);
     const uint32_t data = str_clone(v, f, src, len, 0x000492C4, 0x000492D4);
@@ -1581,7 +1575,7 @@ void unicode_string_const(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t 
     v.w32(stack + 0x18, code + 2);
 }
 
-void native_parm(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void native_parm(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t prop = (uint32_t)v.r64(code);
@@ -1596,14 +1590,14 @@ void native_parm(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, ui
     }
     const uint32_t addr = v.r32(stack + 0x1C) + v.r32(prop + 0x54);
     v.w32(k_prop_addr, addr);
-    v.frame(sp0, 0x70, lr0);
+    v.frame(sp0, 0x70);
     v.vcall(sp0 - 0x70, 0x00067328, prop, 0x15C, result, addr, 0, 0, 0);
 }
 
-void eat_return_value(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void eat_return_value(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t prop = (uint32_t)v.r64(code);
     v.w32(stack + 0x18, code + 8);
@@ -1618,10 +1612,10 @@ void eat_return_value(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stac
     v.vcall(sp, 0x00047538, prop, 0x168, temp);
 }
 
-void default_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void default_variable(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x80;
-    v.frame(sp0, 0x80, lr0);
+    v.frame(sp0, 0x80);
     const uint32_t code = v.r32(stack + 0x18);
     const uint64_t flags = v.r64(self + 8);
     uint32_t prop = (uint32_t)v.r64(code);
@@ -1641,12 +1635,12 @@ void default_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t
     if (result) v.vcall(f, 0x00041A08, prop, 0x15C, result, addr, 0, 0, 0);
 }
 
-void state_variable(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void state_variable(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
-    variable(v, sp0, lr0, 0x00041B68, stack, result, v.r32(v.r32(self + 0x14) + 0x1C), 0);
+    variable(v, sp0, 0x00041B68, stack, result, v.r32(v.r32(self + 0x14) + 0x1C), 0);
 }
 
-void default_parm_value(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void default_parm_value(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t code = v.r32(stack + 0x18);
     uint32_t flags = v.r32(k_runtime_flags);
@@ -1657,7 +1651,7 @@ void default_parm_value(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t st
         v.w32(stack + 0x18, at);
         if (v.r8(at) != 0x15) {
             const uint32_t f = sp0 - 0x90;
-            v.frame(sp0, 0x90, lr0);
+            v.frame(sp0, 0x90);
             do {
                 next(v, f, 0x00041D18, v.r32(stack + 0x14), stack, result);
                 at = v.r32(stack + 0x18);
@@ -1670,10 +1664,10 @@ void default_parm_value(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t st
     v.w32(k_runtime_flags, flags & ~2u);
 }
 
-void conditional(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void conditional(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x000655D8, stack, f + 0x70);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t obj = v.r32(stack + 0x14);
@@ -1686,19 +1680,19 @@ void conditional(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, ui
     v.w32(stack + 0x18, skip + 2 + v.r16(skip));
 }
 
-void interface_context(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void interface_context(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x80;
-    v.frame(sp0, 0x80, lr0);
+    v.frame(sp0, 0x80);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     next(v, f, 0x00041BF0, self, stack, f + 0x70);
     if (result) v.w32(result, v.r32(f + 0x70));
 }
 
-void interface_cast(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void interface_cast(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
-    v.frame(sp0, 0x70, lr0);
+    v.frame(sp0, 0x70);
     call_cast(v, sp0 - 0x70, 0x00049DA4, v.r32(stack + 0x14), stack, result, 0x46);
 }
 
@@ -1719,10 +1713,10 @@ void instance_delegate(Vm& v, uint32_t, uint64_t, uint32_t self, uint32_t stack,
     v.w32(result + 8, lo);
 }
 
-void goto_label(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void goto_label(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     arg(v, f, 0x00046B14, stack, f + 0x70);
@@ -1734,10 +1728,10 @@ void goto_label(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack
     drop(v, f, f + 0x78, 0x00046BAC);
 }
 
-void let_delegate(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void let_delegate(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(k_prop_addr, 0);
     v.w32(k_property, 0);
     v.w32(k_prop_object, 0);
@@ -1750,7 +1744,7 @@ void let_delegate(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, u
     v.w32(addr, v.r32(f + 0x70));
 }
 
-void delegate_property(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void delegate_property(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t hi = v.r32(code), lo = v.r32(code + 4);
@@ -1761,7 +1755,7 @@ void delegate_property(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_
         const uint32_t at = self + v.r32(prop + 0x54);
         if (v.r64(at + 4))
             if (const uint32_t obj = v.r32(at)) {
-                v.frame(sp0, 0xB0, lr0);
+                v.frame(sp0, 0xB0);
                 if (!v.vcall(sp0 - 0xB0, 0x0004806C, obj, 0x30)) {
                     const uint32_t from = self + v.r32(prop + 0x54);
                     const uint32_t a = v.r32(from + 4), b = v.r32(from);
@@ -1807,10 +1801,10 @@ uint32_t static_bounds(Vm& v, uint32_t f, uint32_t self, uint32_t stack)
     return prop;
 }
 
-void array_element(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void array_element(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     arg0(v, f, 0x00041DE0, stack, f + 0x70);
     v.w32(k_property, 0);
     next(v, f, 0x00041E38, self, stack, 0);
@@ -1824,10 +1818,10 @@ void array_element(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t st
     if (result) v.vcall(f, 0x00042278, prop, 0x158, result, at, 0, 0, 0);
 }
 
-void switch_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void switch_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x8C0;
-    v.frame(sp0, 0x8C0, lr0);
+    v.frame(sp0, 0x8C0);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t prop = (uint32_t)v.r64(code);
     v.w32(stack + 0x18, code + 9);
@@ -1904,10 +1898,10 @@ void assert_fail(Vm& v, uint32_t f, uint32_t stack, uint32_t line, uint32_t debu
     v.call(f, 0x000468EC, func_000AA46C, stack, debug ? 0x2F9 : 0x301, k_assert_failed, line);
 }
 
-void assert_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void assert_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x100;
-    v.frame(sp0, 0x100, lr0);
+    v.frame(sp0, 0x100);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t line = v.r16(code);
     v.w32(stack + 0x18, code + 3);
@@ -1919,10 +1913,10 @@ void assert_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint
     assert_fail(v, f, stack, line, debug);
 }
 
-void class_context(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void class_context(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     next(v, f, 0x00065F5C, self, stack, f + 0x70);
     if (const uint32_t cls = v.r32(f + 0x70)) {
@@ -1960,7 +1954,7 @@ void meta_cast(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack,
         return;
     }
     const uint32_t f = sp0 - 0xD0;
-    v.frame(sp0, 0xD0, lr0);
+    v.frame(sp0, 0xD0);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t object = v.r32(stack + 0x14);
     const uint32_t cls = (uint32_t)v.r64(code);
@@ -1977,10 +1971,10 @@ void parm(Vm& v, uint32_t f, uint64_t lr, uint32_t stack, uint32_t at)
     arg(v, f, lr, stack, at);
 }
 
-void new_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void new_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     v.w32(f + 0x78, 0);
     parm(v, f, 0x00065768, stack, f + 0x78);
     v.w32(f + 0xA0, 0);
@@ -2044,18 +2038,17 @@ void new_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_
     drop(v, f, f + 0x98, 0x00065B40);
 }
 
-void delegate_call(Vm& v, uint32_t f, uint64_t lr_find, uint64_t lr_call, uint32_t obj, uint32_t stack, uint32_t result, uint32_t hi,
-                   uint32_t lo)
+void delegate_call(Vm& v, uint32_t f, uint64_t lr_find, uint32_t obj, uint32_t stack, uint32_t result, uint32_t hi, uint32_t lo)
 {
     v.w32(f + 0x38, hi);
     v.w32(f + 0x3C, lo);
-    call_function(v, f, lr_call, obj, stack, result, find_checked(v, f, lr_find, obj, v.r64(f + 0x38), 0));
+    call_function(v, f, obj, stack, result, find_checked(v, f, lr_find, obj, v.r64(f + 0x38), 0));
 }
 
-void delegate_function(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void delegate_function(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t local = v.r8(code);
     v.w32(stack + 0x18, code + 1);
@@ -2075,9 +2068,9 @@ void delegate_function(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_
             obj = 0;
         }
     }
-    if (obj) return delegate_call(v, f, 0x00047EAC, 0x00047EC0, obj, stack, result, v.r32(addr + 4), v.r32(addr + 8));
-    if (v.r64(addr + 4)) return delegate_call(v, f, 0x00047F28, 0x00047F3C, self, stack, result, v.r32(addr + 4), v.r32(addr + 8));
-    if (!v.r32(prop + 0x68)) return delegate_call(v, f, 0x00047EF0, 0x00047F04, self, stack, result, hi, lo);
+    if (obj) return delegate_call(v, f, 0x00047EAC, obj, stack, result, v.r32(addr + 4), v.r32(addr + 8));
+    if (v.r64(addr + 4)) return delegate_call(v, f, 0x00047F28, self, stack, result, v.r32(addr + 4), v.r32(addr + 8));
+    if (!v.r32(prop + 0x68)) return delegate_call(v, f, 0x00047EF0, self, stack, result, hi, lo);
     if (!prop) literal(v, f, f + 0x70, k_null_owner_text, 0x00047D00, 0x00047D30, 0x00047D54);
     else object_name(v, f, f + 0x70, prop, 0x00047ED4, 0x00047E2C, 0x00047E5C, 0x00047E80);
     v.call(f, 0x00047D84, func_000AA46C, stack, 0x301, k_delegate_none, text(v, f + 0x70));
@@ -2114,10 +2107,10 @@ void dyn_count_error(Vm& v, uint32_t f, uint32_t stack, uint32_t array, uint32_t
     drop(v, f, at, lr_free);
 }
 
-void dyn_add(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_add(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     const uint32_t array = dyn_array(v, f, 0x00044248, self, stack);
     const uint32_t addr = v.r32(k_prop_addr);
     arg0(v, f, 0x000442DC, stack, f + 0x70);
@@ -2141,10 +2134,10 @@ void dyn_add(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, u
     v.w32(result, num);
 }
 
-void dyn_insert(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void dyn_insert(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xD0;
-    v.frame(sp0, 0xD0, lr0);
+    v.frame(sp0, 0xD0);
     const uint32_t array = dyn_array(v, f, 0x00042BD0, self, stack);
     const uint32_t addr = v.r32(k_prop_addr);
     arg0(v, f, 0x00042C60, stack, f + 0x70);
@@ -2180,10 +2173,10 @@ void dyn_insert(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack
         v.call(f, 0x00042F2C, func_000EAEEC, init, v.r32(addr) + i * v.r32(v.r32(array + 0x64) + 0x44));
 }
 
-void dyn_remove(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void dyn_remove(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t array = dyn_array(v, f, 0x0004329C, self, stack);
     const uint32_t addr = v.r32(k_prop_addr);
     arg0(v, f, 0x0004332C, stack, f + 0x70);
@@ -2262,10 +2255,10 @@ void dyn_drop(Vm& v, uint32_t sp, uint64_t lr, uint32_t inner, uint32_t temp)
     if (v.r64(inner + 0x48) & 0x400000) v.vcall(sp, lr, inner, 0x168, temp);
 }
 
-void dyn_add_item(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_add_item(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     const uint32_t array = dyn_array(v, f, 0x0004468C, self, stack);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t addr = v.r32(k_prop_addr);
@@ -2283,10 +2276,10 @@ void dyn_add_item(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t sta
     v.w32(result, num);
 }
 
-void dyn_insert_item(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_insert_item(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t array = dyn_array(v, f, 0x000449AC, self, stack);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t object = v.r32(stack + 0x14);
@@ -2309,10 +2302,10 @@ void dyn_insert_item(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t 
     v.w32(result, v.r32(f + 0x80));
 }
 
-void dyn_remove_item(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_remove_item(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xD0;
-    v.frame(sp0, 0xD0, lr0);
+    v.frame(sp0, 0xD0);
     const uint32_t array = dyn_array(v, f, 0x00044D6C, self, stack);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t addr = v.r32(k_prop_addr);
@@ -2366,10 +2359,10 @@ void each_copy(Vm& v, uint32_t f, uint64_t lr_item, uint64_t lr_index, uint32_t 
     if (index_prop) v.vcall(f, lr_index, index_prop, 0x158, index, f + 0x70, 0, 0, 0);
 }
 
-void dyn_iterator(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void dyn_iterator(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x110;
-    v.frame(sp0, 0x110, lr0);
+    v.frame(sp0, 0x110);
     v.w32(k_prop_object, self);
     v.w32(k_property, 0);
     next(v, f, 0x00045110, self, stack, 0);
@@ -2428,10 +2421,10 @@ void dyn_iterator(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t sta
     }
 }
 
-void dyn_find(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_find(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     v.w32(k_property, 0);
     v.w32(k_prop_addr, 0);
     v.w32(k_prop_object, self);
@@ -2457,10 +2450,10 @@ void dyn_find(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, 
     v.w32(result, found);
 }
 
-void dyn_find_struct(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_find_struct(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xF0;
-    v.frame(sp0, 0xF0, lr0);
+    v.frame(sp0, 0xF0);
     v.w32(k_property, 0);
     v.w32(k_prop_addr, 0);
     v.w32(k_prop_object, self);
@@ -2513,10 +2506,10 @@ void sort_error(Vm& v, uint32_t f, uint32_t stack)
     drop(v, f, f + 0xA0, 0x000457E8);
 }
 
-void dyn_sort(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void dyn_sort(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x160;
-    v.frame(sp0, 0x160, lr0);
+    v.frame(sp0, 0x160);
     v.w32(k_property, 0);
     v.w32(k_prop_object, self);
     next(v, f, 0x000455E0, self, stack, 0);
@@ -2610,10 +2603,10 @@ constexpr CompareSites k_struct_eq{0xE0, 0x00048144, 0x00048154, 0x000481AC, 0x0
 constexpr CompareSites k_struct_ne{0xF0, 0x00048558, 0x00048568, 0x000485C0, 0x00048610, 0x00048674, 0x00048750, 0x000486E4, 0x00048890, 0x000488B4};
 
 template <const CompareSites& s, bool equal>
-void struct_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void struct_compare(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - s.frame;
-    v.frame(sp0, s.frame, lr0);
+    v.frame(sp0, s.frame);
     const uint32_t code = v.r32(stack + 0x18);
     v.w32(stack + 0x18, code + 8);
     const uint32_t strukt = (uint32_t)v.r64(code);
@@ -2648,10 +2641,10 @@ void struct_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t s
 }
 
 template <uint64_t lr_a, uint64_t lr_b, bool equal>
-void delegate_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void delegate_compare(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     for (uint32_t i = 0; i < 12; i += 4) v.w32(f + 0x70 + i, 0);
     arg(v, f, lr_a, stack, f + 0x70);
     for (uint32_t i = 0; i < 12; i += 4) v.w32(f + 0x80 + i, 0);
@@ -2820,10 +2813,10 @@ void str_upper_slot(Vm& v, uint32_t slot, uint32_t n)
 }
 
 template <uint64_t lr, void (*cmp)(ppu_context*), uint32_t (*op)(uint32_t, uint32_t)>
-void str_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_compare(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     str_arg(v, f, lr, stack, f + 0x70);
     str_arg(v, f, lr + 0x5C, stack, f + 0x7C);
     finish(v, stack);
@@ -2832,10 +2825,10 @@ void str_compare(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, ui
     drop(v, f, f + 0x70, lr + 0x104);
 }
 
-void str_concat(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_concat(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     str_arg(v, f, 0x0005C324, stack, f + 0x70);
     str_arg(v, f, 0x0005C380, stack, f + 0x7C);
     finish(v, stack);
@@ -2846,10 +2839,10 @@ void str_concat(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uin
     drop(v, f, f + 0x70, 0x0005C588);
 }
 
-void str_at(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_at(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     str_arg(v, f, 0x0005C65C, stack, f + 0x70);
     str_arg(v, f, 0x0005C6B8, stack, f + 0x7C);
     finish(v, stack);
@@ -2867,10 +2860,10 @@ void str_at(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_
     drop(v, f, f + 0x70, 0x0005C974);
 }
 
-void str_concat_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_concat_to(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     const uint32_t at = str_lvalue(v, f, stack, 0x0005D75C, 0x0005D788);
     str_arg(v, f, 0x0005D7F8, stack, f + 0x7C);
     finish(v, stack);
@@ -2880,10 +2873,10 @@ void str_concat_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
     drop(v, f, f + 0x70, 0x0005D944);
 }
 
-void str_at_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_at_to(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     const uint32_t at = str_lvalue(v, f, stack, 0x0005DA30, 0x0005DA5C);
     str_arg(v, f, 0x0005DACC, stack, f + 0x7C);
     finish(v, stack);
@@ -2901,10 +2894,10 @@ void str_at_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint
     drop(v, f, f + 0x70, 0x0005DC28);
 }
 
-void str_subtract_from(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_subtract_from(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t at = str_lvalue(v, f, stack, 0x0005DDC0, 0x0005DDEC);
     str_arg(v, f, 0x0005DE5C, stack, f + 0x7C);
     finish(v, stack);
@@ -2929,20 +2922,20 @@ void str_subtract_from(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t sta
     drop(v, f, f + 0x70, 0x0005E2BC);
 }
 
-void str_length(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_length(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     str_arg(v, f, 0x0005E3D4, stack, f + 0x70);
     finish(v, stack);
     v.w32(result, str_len(v, f + 0x70));
     drop(v, f, f + 0x70, 0x0005E418);
 }
 
-void str_instr(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_instr(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     str_arg(v, f, 0x0005E4D8, stack, f + 0x7C);
     str_arg(v, f, 0x0005E538, stack, f + 0x88);
     v.w32(f + 0x70, 0);
@@ -2960,10 +2953,10 @@ void str_instr(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint
     drop(v, f, f + 0x7C, 0x0005E738);
 }
 
-void str_mid(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_mid(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     str_arg(v, f, 0x0005E860, stack, f + 0x84);
     arg0(v, f, 0x0005E8BC, stack, f + 0x70);
     v.w32(f + 0x74, 0x7FFFFFFF);
@@ -2976,10 +2969,10 @@ void str_mid(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
     drop(v, f, f + 0x84, 0x0005EA88);
 }
 
-void str_left_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_left_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     str_arg(v, f, 0x0005EB88, stack, f + 0x80);
     arg0(v, f, 0x0005EBDC, stack, f + 0x70);
     finish(v, stack);
@@ -2989,10 +2982,10 @@ void str_left_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, ui
     drop(v, f, f + 0x80, 0x0005ED10);
 }
 
-void str_right(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_right(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     str_arg(v, f, 0x0005EDF0, stack, f + 0x80);
     arg0(v, f, 0x0005EE4C, stack, f + 0x70);
     finish(v, stack);
@@ -3004,10 +2997,10 @@ void str_right(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint
 }
 
 template <uint64_t lr_a, uint64_t lr_len, uint64_t lr_take, uint32_t (*map)(uint32_t)>
-void str_case(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_case(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     str_arg(v, f, lr_a, stack, f + 0x7C);
     finish(v, stack);
     const uint32_t p = text(v, f + 0x7C);
@@ -3018,10 +3011,10 @@ void str_case(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint3
     drop(v, f, f + 0x7C, lr_take + 0x68);
 }
 
-void str_chr(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_chr(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x0005F57C, stack, f + 0x70);
     w16(v, f + 0x74, v.r32(f + 0x70));
     w16(v, f + 0x76, 0);
@@ -3030,10 +3023,10 @@ void str_chr(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
     fstring_assign(v, f, result, f + 0x74, str_chars(v, f, f + 0x74, 0x0005F5C0), 0x0005F5F4, 0x0005F61C);
 }
 
-void str_asc(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_asc(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     str_arg(v, f, 0x0005F6D4, stack, f + 0x70);
     finish(v, stack);
     v.w32(result, v.r16(text(v, f + 0x70)));
@@ -3133,10 +3126,10 @@ void str_repl_piece(Vm& v, uint32_t f, uint32_t result, uint32_t pos)
     release(v, f, f + 0xA4, 0x00060194);
 }
 
-void str_repl(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void str_repl(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x100;
-    v.frame(sp0, 0x100, lr0);
+    v.frame(sp0, 0x100);
     str_arg(v, f, 0x0005F7F8, stack, f + 0x80);
     str_arg(v, f, 0x0005F858, stack, f + 0x8C);
     str_arg(v, f, 0x0005F8B8, stack, f + 0x98);
@@ -3250,10 +3243,10 @@ void store_string(Vm& v, uint32_t f, uint32_t tmp, uint32_t result, uint64_t lr_
 }
 
 template <uint32_t size, uint32_t at, uint32_t clear, uint64_t lr, void (*op)(Vm&, uint32_t, uint32_t)>
-void convert(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void convert(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - size;
-    v.frame(sp0, size, lr0);
+    v.frame(sp0, size);
     if (clear == 1) v.w8(f + at, 0);
     for (uint32_t i = 0; i < clear / 4; i++) v.w32(f + at + 4 * i, 0);
     arg(v, f, lr, stack, f + at);
@@ -3487,10 +3480,10 @@ bool implements(Vm& v, uint32_t c, uint32_t cls)
     return false;
 }
 
-void object_to_interface(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void object_to_interface(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     const uint32_t code = v.r32(stack + 0x18);
     const uint32_t object = v.r32(stack + 0x14);
     uint32_t cls = 0;
@@ -3524,10 +3517,10 @@ constexpr uint64_t k_path_dot[10] = {0x00053AE4, 0x00053B10, 0x00053B30, 0x00053
 constexpr uint64_t k_path_name[10] = {0x00053C40, 0x00053C68, 0x00053C88, 0x00053C9C, 0x00053CB8,
                                       0x00053CD8, 0x00053CF8, 0x00053D18, 0x00053D34, 0x00053D44};
 
-void delegate_to_string(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void delegate_to_string(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xE0;
-    v.frame(sp0, 0xE0, lr0);
+    v.frame(sp0, 0xE0);
     v.w32(f + 0x7C, 0);
     v.w32(f + 0x80, 0);
     v.w32(f + 0x84, 0);
@@ -3636,20 +3629,20 @@ uint32_t lane(Vm& v, uint32_t ea, uint32_t i) { return (ea & 15) + i * 4 < 16 ? 
 uint32_t sine(Vm& v, uint32_t angle) { return v.r32(k_sine + (angle & 0xFFFC)); }
 
 template <uint64_t lr_a, void (*op)(Vm&, uint32_t, uint32_t)>
-void vector_unary(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void vector_unary(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg(v, f, lr_a, stack, f + 0x70);
     finish(v, stack);
     op(v, f + 0x70, result);
 }
 
 template <uint64_t lr_a, uint64_t lr_dirty, uint64_t lr_b, uint32_t (*op)(uint32_t, uint32_t)>
-void vector_assign(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void vector_assign(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xB0;
-    v.frame(sp0, 0xB0, lr0);
+    v.frame(sp0, 0xB0);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, lr_a, lr_dirty, stack, f + 0x70);
     arg(v, f, lr_b, stack, f + 0x7C);
@@ -3663,10 +3656,10 @@ void vector_assign(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
 }
 
 template <uint32_t size, uint64_t lr_a, uint64_t lr_dirty, uint64_t lr_b, uint64_t lr_log>
-void vector_scale_by(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void vector_scale_by(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - size;
-    v.frame(sp0, size, lr0);
+    v.frame(sp0, size);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, lr_a, lr_dirty, stack, f + 0x74);
     arg0(v, f, lr_b, stack, f + 0x70);
@@ -3785,10 +3778,10 @@ void vrotate(Vm& v, uint32_t a, uint32_t b, uint32_t result)
     v.w32(out + 8, vmadd(v, z, cpcr, rz));
 }
 
-void unrotate(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void unrotate(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     arg(v, f, 0x00050D1C, stack, f + 0x70);
     arg(v, f, 0x00050D70, stack, f + 0x7C);
     finish(v, stack);
@@ -3805,10 +3798,10 @@ void unrotate(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint3
     v.w32(result + 4, stfs(fmadds(z, m4, rz)));
 }
 
-void get_axes(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void get_axes(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xD0;
-    v.frame(sp0, 0xD0, lr0);
+    v.frame(sp0, 0xD0);
     arg(v, f, 0x0004D1C8, stack, f + 0x70);
     v.w32(k_prop_addr, 0);
     const uint32_t x = lvalue(v, f, 0x0004D22C, 0x0004D258, stack, f + 0x7C);
@@ -3838,10 +3831,10 @@ double rand_float(Vm& v, uint32_t f, uint64_t lr)
     return single((double)(int64_t)v.r64(f + 0x78));
 }
 
-void rot_rand(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void rot_rand(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xC0;
-    v.frame(sp0, 0xC0, lr0);
+    v.frame(sp0, 0xC0);
     v.w32(f + 0x70, 0);
     parm(v, f, 0x0004CA18, stack, f + 0x70);
     finish(v, stack);
@@ -3920,10 +3913,10 @@ uint32_t lvlx(Vm& v, uint32_t ea, uint32_t i)
     return w;
 }
 
-void rand_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void rand_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     arg0(v, f, 0x00058108, stack, f + 0x70);
     finish(v, stack);
     const uint32_t max = v.r32(f + 0x70);
@@ -3952,10 +3945,10 @@ void frand_op(Vm& v, uint32_t, uint64_t, uint32_t, uint32_t stack, uint32_t resu
 }
 
 template <uint64_t lr_a, uint64_t lr_fn, void (*fn)(ppu_context*)>
-void libm(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void libm(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, lr_a, stack, f + 0x70);
     finish(v, stack);
     v.ctx->fpr[1] = lfs(v.r32(f + 0x70));
@@ -3963,10 +3956,10 @@ void libm(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t 
     v.w32(result, stfs(v.ctx->fpr[1]));
 }
 
-void round_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void round_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x0005AF78, stack, f + 0x70);
     finish(v, stack);
     v.ctx->fpr[1] = lfs(v.r32(f + 0x70));
@@ -3974,10 +3967,10 @@ void round_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint3
     v.w32(result, fctiwz(v.ctx->fpr[1]));
 }
 
-void pow_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void pow_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x000588CC, stack, f + 0x70);
     arg0(v, f, 0x00058928, stack, f + 0x74);
     finish(v, stack);
@@ -3987,11 +3980,11 @@ void pow_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_
     v.w32(result, stfs(v.ctx->fpr[1]));
 }
 
-void exp_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void exp_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     constexpr uint32_t k = 0x0005A808;
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     arg0(v, f, 0x0005A8C0, stack, f + 0x70);
     finish(v, stack);
     const uint32_t x = lvlx(v, f + 0x70, 0), c0 = v.r32(k);
@@ -4030,11 +4023,11 @@ void exp_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_
     v.w32(result, stfs(r));
 }
 
-void loge_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void loge_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     constexpr uint32_t k = 0x0005AAC8;
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x0005AB80, stack, f + 0x70);
     finish(v, stack);
     const uint32_t x = lvlx(v, f + 0x70, 0);
@@ -4055,10 +4048,10 @@ void loge_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
     v.w32(result & ~3u, vmadd(v, s, v.r32(k + 0x34), k_neg_zero));
 }
 
-void sqrt_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void sqrt_op(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     const double zero = lfs(v.r32(k_float_zero));
     arg0(v, f, 0x0005ADA8, stack, f + 0x70);
     finish(v, stack);
@@ -4072,10 +4065,10 @@ void sqrt_op(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32
 }
 
 template <uint64_t lr_a, uint64_t lr_b, uint64_t lr_log, uint32_t message, uint32_t (*op)(uint32_t, uint32_t)>
-void divide_int(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void divide_int(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, lr_a, stack, f + 0x70);
     arg0(v, f, lr_b, stack, f + 0x74);
     finish(v, stack);
@@ -4094,10 +4087,10 @@ uint32_t isar(uint32_t a, uint32_t b) { return sraw(a, b & 0x3F); }
 uint32_t inot(uint32_t a) { return ~a; }
 uint32_t fsquare_bits(uint32_t a) { return stfs(fmuls(lfs(a), lfs(a))); }
 
-void float_near(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void float_near(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x0005995C, stack, f + 0x70);
     arg0(v, f, 0x000599B8, stack, f + 0x74);
     const double d = std::fabs(fsubs(lfs(v.r32(f + 0x70)), lfs(v.r32(f + 0x74))));
@@ -4106,10 +4099,10 @@ void float_near(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uin
     v.w32(result, !(d > eps || d == eps));
 }
 
-void percent_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void percent_float(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const double zero = lfs(v.r32(k_float_zero));
     arg0(v, f, 0x00058CF4, stack, f + 0x70);
     arg0(v, f, 0x00058D4C, stack, f + 0x74);
@@ -4135,10 +4128,10 @@ void percent_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
     v.w32(result, stfs(r));
 }
 
-void divide_float_to(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void divide_float_to(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const double zero = lfs(v.r32(k_float_zero));
     v.w32(f + 0x70, 0);
     v.w32(k_prop_addr, 0);
@@ -4163,10 +4156,10 @@ uint32_t int_float_lvalue(Vm& v, uint32_t f, uint32_t stack, uint64_t lr_a, uint
     return at;
 }
 
-void int_mul_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void int_mul_float(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const uint32_t at = int_float_lvalue(v, f, stack, 0x00057550, 0x00057580, 0x000575E8);
     uint32_t a[4], r = 0;
     for (uint32_t i = 0; i < 4; i++) a[i] = v.r32(at + 4 * i);
@@ -4178,10 +4171,10 @@ void int_mul_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
     v.w32(result & ~3u, r);
 }
 
-void int_div_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void int_div_float(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const uint32_t at = int_float_lvalue(v, f, stack, 0x00057714, 0x00057744, 0x000577AC);
     const uint32_t b = lvlx(v, f + 0x74, 0);
     uint32_t r = 0;
@@ -4197,10 +4190,10 @@ void int_div_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, 
 }
 
 template <uint64_t lr_a, uint64_t lr_dirty, uint8_t delta, bool post>
-void byte_crement(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void byte_crement(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     v.w8(f + 0x70, 0);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, lr_a, lr_dirty, stack, f + 0x70);
@@ -4222,20 +4215,20 @@ uint32_t byte_lvalue(Vm& v, uint32_t f, uint32_t stack, uint64_t lr_a, uint64_t 
 }
 
 template <uint64_t lr_a, uint64_t lr_dirty, uint64_t lr_b, uint32_t (*op)(uint32_t, uint32_t)>
-void byte_compound(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void byte_compound(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const uint32_t at = byte_lvalue(v, f, stack, lr_a, lr_dirty, lr_b);
     const uint8_t value = (uint8_t)op(v.r8(at), v.r8(f + 0x71));
     v.w8(at, value);
     v.w8(result, value);
 }
 
-void byte_divide(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void byte_divide(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     const uint32_t at = byte_lvalue(v, f, stack, 0x000553C4, 0x000553F4, 0x0005545C);
     const uint8_t b = v.r8(f + 0x71);
     uint8_t q = 0;
@@ -4246,10 +4239,10 @@ void byte_divide(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, ui
     v.w8(result, q);
 }
 
-void byte_mul_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void byte_mul_float(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w8(f + 0x74, 0);
     v.w32(k_prop_addr, 0);
     const uint32_t at = lvalue(v, f, 0x00055208, 0x00055238, stack, f + 0x74);
@@ -4265,10 +4258,10 @@ void byte_mul_float(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack,
     v.w8(result, (uint8_t)r);
 }
 
-void log_internal(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void log_internal(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x78, 0);
     v.w32(f + 0x7C, 0);
     v.w32(f + 0x80, 0);
@@ -4280,10 +4273,10 @@ void log_internal(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, u
     drop(v, f, f + 0x78, 0x00065404);
 }
 
-void warn_internal(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t)
+void warn_internal(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     v.w32(f + 0x78, 0);
@@ -4304,10 +4297,10 @@ void state_warn(Vm& v, uint32_t f, uint32_t stack, uint32_t format, uint32_t a, 
     drop(v, f, a, lr_discard);
 }
 
-void goto_state(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void goto_state(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0x100;
-    v.frame(sp0, 0x100, lr0);
+    v.frame(sp0, 0x100);
     uint32_t lo = 0, hi = 0;
     if (const uint32_t state = v.r32(self + 0x14)) {
         const uint32_t node = v.r32(state + 0x28);
@@ -4358,10 +4351,10 @@ void goto_state(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack
     state_warn(v, f, stack, 0x0160B454, f + 0x90, f + 0x9C, 0x000666B4, 0x000666DC, 0x0006670C, 0x0006672C, 0x00066750);
 }
 
-void is_in_state(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void is_in_state(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x74, 0);
     v.w32(f + 0x78, 0);
     arg(v, f, 0x000687A8, stack, f + 0x74);
@@ -4375,10 +4368,10 @@ void is_in_state(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stac
     v.w32(result, v.call(f, 0x00068850, func_0003FF2C, self, v.r64(f + 0x38), test));
 }
 
-void get_state_name(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void get_state_name(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x80;
-    v.frame(sp0, 0x80, lr0);
+    v.frame(sp0, 0x80);
     finish(v, stack);
     uint32_t lo = 0, hi = 0;
     if (const uint32_t state = v.r32(self + 0x14))
@@ -4397,10 +4390,10 @@ void get_state_name(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t s
     v.w32(result + 4, hi);
 }
 
-void is_a(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t result)
+void is_a(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     arg(v, f, 0x00066B70, stack, f + 0x70);
@@ -4423,10 +4416,10 @@ void is_a(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint
     v.w32(result, c != 0);
 }
 
-void class_is_child_of(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t, uint32_t stack, uint32_t result)
+void class_is_child_of(Vm& v, uint32_t sp0, uint64_t, uint32_t, uint32_t stack, uint32_t result)
 {
     const uint32_t f = sp0 - 0x90;
-    v.frame(sp0, 0x90, lr0);
+    v.frame(sp0, 0x90);
     arg0(v, f, 0x00065DE4, stack, f + 0x70);
     arg0(v, f, 0x00065E38, stack, f + 0x74);
     finish(v, stack);
@@ -4452,10 +4445,10 @@ void probe_warn(Vm& v, uint32_t f, uint32_t stack, uint32_t format, uint64_t lr_
     drop(v, f, f + 0x78, lr_free);
 }
 
-void enable_probe(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void enable_probe(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     arg(v, f, 0x00066CC0, stack, f + 0x70);
@@ -4468,10 +4461,10 @@ void enable_probe(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t sta
     finish(v, stack);
 }
 
-void disable_probe(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void disable_probe(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
     const uint32_t f = sp0 - 0xA0;
-    v.frame(sp0, 0xA0, lr0);
+    v.frame(sp0, 0xA0);
     v.w32(f + 0x70, 0);
     v.w32(f + 0x74, 0);
     arg(v, f, 0x00066E40, stack, f + 0x70);
@@ -4480,9 +4473,9 @@ void disable_probe(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t st
     else probe_warn(v, f, stack, 0x0160B530, 0x00066ED0, 0x00066EFC, 0x00066F1C);
 }
 
-void save_config(Vm& v, uint32_t sp0, uint64_t lr0, uint32_t self, uint32_t stack, uint32_t)
+void save_config(Vm& v, uint32_t sp0, uint64_t, uint32_t self, uint32_t stack, uint32_t)
 {
-    v.frame(sp0, 0x70, lr0);
+    v.frame(sp0, 0x70);
     finish(v, stack);
     v.call(sp0 - 0x70, 0x00067350, func_000D82AC, self, 0x4000, 0);
 }
@@ -4827,7 +4820,7 @@ void call_function_entry(ppu_context* ctx)
 {
     const uint64_t sp = ctx->gpr[1], lr = ctx->lr;
     Vm v(ctx);
-    call_function(v, (uint32_t)sp, lr, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5], (uint32_t)ctx->gpr[6]);
+    call_function(v, (uint32_t)sp, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5], (uint32_t)ctx->gpr[6]);
     ctx->gpr[1] = sp;
     ctx->lr = lr;
 }

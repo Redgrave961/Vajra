@@ -7,18 +7,11 @@
 
 namespace {
 
-inline float rd_f32(uint32_t ea) { return vm_read_f32(ea); }
-inline void wr_f32(uint32_t ea, float f) { vm_write_f32(ea, f); }
-inline uint32_t fast32(const ppu_mm& m, uint32_t a) { return vm_fast_read32(m, a); }
-inline void fast_w32(const ppu_mm& m, uint32_t a, uint32_t v) { vm_fast_write32(m, a, v); }
-inline float rd_f32_mm(const ppu_mm& m, uint32_t ea) { return vm_read_f32_mm(m, ea); }
-inline void wr_f32_mm(const ppu_mm& m, uint32_t ea, float f) { vm_write_f32_mm(m, ea, f); }
-
 inline void call_vfn_toc_mm(ppu_context* ctx, const ppu_mm& m, uint32_t obj_ea, uint32_t vtbl_off, uint32_t lr_val) {
-    uint32_t vtbl = fast32(m, obj_ea);
-    uint32_t opd  = fast32(m, vtbl + vtbl_off);
-    ctx->ctr    = fast32(m, opd);
-    ctx->gpr[2] = fast32(m, opd + 4);
+    uint32_t vtbl = vm_fast_read32(m, obj_ea);
+    uint32_t opd  = vm_fast_read32(m, vtbl + vtbl_off);
+    ctx->ctr    = vm_fast_read32(m, opd);
+    ctx->gpr[2] = vm_fast_read32(m, opd + 4);
     ctx->lr     = lr_val;
     guest_icall(ctx);
     ctx->gpr[2] = 0x019AF8F8ULL;
@@ -126,9 +119,9 @@ void func_00AFB230(ppu_context* ctx) {
     const uint32_t obj = (uint32_t)ctx->gpr[3];
     const double dt    = ctx->fpr[1];
 
-    uint32_t b0 = fast32(m, obj + 0x128);
-    if (!(b0 != 0 && (fast32(m, b0 + 0x148) & 0x80u) == 0)) {
-        uint32_t b1 = fast32(m, obj + 0x12C);
+    uint32_t b0 = vm_fast_read32(m, obj + 0x128);
+    if (!(b0 != 0 && (vm_fast_read32(m, b0 + 0x148) & 0x80u) == 0)) {
+        uint32_t b1 = vm_fast_read32(m, obj + 0x12C);
         if (b1 == 0) {
             ctx->gpr[3] = obj;
             call_vfn_toc_mm(ctx, m, obj, 0x1E0, 0x00AFB328);
@@ -143,15 +136,15 @@ void func_00AFB230(ppu_context* ctx) {
         }
     }
 
-    if (((fast32(m, obj + 0x20) >> 3) & 3u) == 2u) {
+    if (((vm_fast_read32(m, obj + 0x20) >> 3) & 3u) == 2u) {
         ctx->gpr[3] = obj;
         call_vfn_toc_mm(ctx, m, obj, 0x1E0, 0x00AFB328);
         return;
     }
 
     int dirty = 0;
-    uint32_t r9 = fast32(m, obj + 0x128);
-    if (r9 != 0 && fast32(m, r9 + 0x168) != fast32(m, obj + 0x10C)) {
+    uint32_t r9 = vm_fast_read32(m, obj + 0x128);
+    if (r9 != 0 && vm_fast_read32(m, r9 + 0x168) != vm_fast_read32(m, obj + 0x10C)) {
         dirty = 1;
         ctx->gpr[3] = obj;
         ctx->gpr[4] = 0;
@@ -159,8 +152,8 @@ void func_00AFB230(ppu_context* ctx) {
         run(func_00AF9F58, ctx);
     }
 
-    r9 = fast32(m, obj + 0x12C);
-    if (r9 != 0 && fast32(m, r9 + 0x168) != fast32(m, obj + 0x110)) {
+    r9 = vm_fast_read32(m, obj + 0x12C);
+    if (r9 != 0 && vm_fast_read32(m, r9 + 0x168) != vm_fast_read32(m, obj + 0x110)) {
         dirty++;
         ctx->gpr[3] = obj;
         ctx->gpr[4] = 1;
@@ -173,8 +166,8 @@ void func_00AFB230(ppu_context* ctx) {
         call_vfn_toc_mm(ctx, m, obj, 0x1DC, 0x00AFB460);
     }
 
-    uint32_t flags = fast32(m, obj + 0x20);
-    fast_w32(m, obj + 0x20, (flags & ~0x18u) | 0x8u);
+    uint32_t flags = vm_fast_read32(m, obj + 0x20);
+    vm_fast_write32(m, obj + 0x20, (flags & ~0x18u) | 0x8u);
     if (__builtin_expect(plain_store(m, obj + 0x114, 12), 1)) {
         std::memset(m.vb + obj + 0x114, 0, 12);
         vm_track_write(obj + 0x114, 12);
@@ -184,7 +177,7 @@ void func_00AFB230(ppu_context* ctx) {
         vm_write32_mm(&m, obj + 0x11C, 0);
     }
 
-    if (fast32(m, obj + 0x14) != 0) {
+    if (vm_fast_read32(m, obj + 0x14) != 0) {
         ctx->gpr[3] = obj;
         ctx->fpr[1] = dt;
         call_vfn_toc_mm(ctx, m, obj, 0x1D4, 0x00AFB3F0);
@@ -258,7 +251,7 @@ void func_00B8CC88(ppu_context* ctx) {
     case 0:
         ctx->gpr[3] = obj;
         ctx->gpr[4] = src + 4u;
-        ctx->fpr[1] = rd_f32_mm(m, src);
+        ctx->fpr[1] = vm_read_f32_mm(m, src);
         call_vfn_toc_mm(ctx, m, obj, 0x2C, 0x00B8CDAC);
         break;
     case 2:
@@ -273,14 +266,14 @@ void func_00B8CC88(ppu_context* ctx) {
         break;
     case 4:
         ctx->gpr[3] = obj;
-        ctx->fpr[1] = rd_f32_mm(m, src);
-        ctx->fpr[2] = rd_f32_mm(m, src + 4u);
+        ctx->fpr[1] = vm_read_f32_mm(m, src);
+        ctx->fpr[2] = vm_read_f32_mm(m, src + 4u);
         call_vfn_toc_mm(ctx, m, obj, 0x1C, 0x00B8CD5C);
         break;
     case 5:
         ctx->gpr[3] = obj;
-        ctx->fpr[1] = rd_f32_mm(m, src);
-        ctx->fpr[2] = rd_f32_mm(m, src + 4u);
+        ctx->fpr[1] = vm_read_f32_mm(m, src);
+        ctx->fpr[2] = vm_read_f32_mm(m, src + 4u);
         call_vfn_toc_mm(ctx, m, obj, 0x24, 0x00B8CD5C);
         break;
     case 10:
@@ -324,7 +317,7 @@ void func_00B4A738(ppu_context* ctx) {
             run(func_00B90F90, ctx);
             f14c = vm_read32_mm(&m, obj + 0x14C);
         }
-        wr_f32_mm(m, obj + 0x198, 0.0f);
+        vm_write_f32_mm(m, obj + 0x198, 0.0f);
         if ((f14c & 0x8000u) == 0) {
             ctx->gpr[3] = vm_read32_mm(&m, obj + 0x144);
             ctx->gpr[4] = obj;
@@ -337,71 +330,71 @@ void func_00B4A738(ppu_context* ctx) {
             vm_track_write(obj + 0xCC, 25);
         } else {
             vm_write8_mm(&m, obj + 0xE4, 1);
-            wr_f32_mm(m, obj + 0xD8, 0.0f);
-            wr_f32_mm(m, obj + 0xDC, 0.0f);
-            wr_f32_mm(m, obj + 0xE0, 0.0f);
-            wr_f32_mm(m, obj + 0xCC, 0.0f);
-            wr_f32_mm(m, obj + 0xD0, 0.0f);
-            wr_f32_mm(m, obj + 0xD4, 0.0f);
+            vm_write_f32_mm(m, obj + 0xD8, 0.0f);
+            vm_write_f32_mm(m, obj + 0xDC, 0.0f);
+            vm_write_f32_mm(m, obj + 0xE0, 0.0f);
+            vm_write_f32_mm(m, obj + 0xCC, 0.0f);
+            vm_write_f32_mm(m, obj + 0xD0, 0.0f);
+            vm_write_f32_mm(m, obj + 0xD4, 0.0f);
         }
         return;
     }
 
-    const float scale = rd_f32_mm(m, scene + 0x84);
+    const float scale = vm_read_f32_mm(m, scene + 0x84);
     float lin_x = 0.0f, lin_y = 0.0f, lin_z = 0.0f;
 
     if (kflags & 0x2u) {
-        const float lx = rd_f32_mm(m, obj + 0x108);
-        const float ly = rd_f32_mm(m, obj + 0x10C);
-        const float lz = rd_f32_mm(m, obj + 0x110);
-        const float qx = rd_f32_mm(m, kin + 0x10);
-        const float qy = rd_f32_mm(m, kin + 0x14);
-        const float qz = rd_f32_mm(m, kin + 0x18);
-        const float qw = rd_f32_mm(m, kin + 0x1C);
+        const float lx = vm_read_f32_mm(m, obj + 0x108);
+        const float ly = vm_read_f32_mm(m, obj + 0x10C);
+        const float lz = vm_read_f32_mm(m, obj + 0x110);
+        const float qx = vm_read_f32_mm(m, kin + 0x10);
+        const float qy = vm_read_f32_mm(m, kin + 0x14);
+        const float qz = vm_read_f32_mm(m, kin + 0x18);
+        const float qw = vm_read_f32_mm(m, kin + 0x1C);
         float rx, ry, rz;
         rot_vec_by_quat(qx, qy, qz, qw, lx, ly, lz, rx, ry, rz);
 
         float tx, ty, tz;
         if (kflags & 0x1u) {
-            tx = rx + rd_f32_mm(m, kin + 0x00);
-            ty = ry + rd_f32_mm(m, kin + 0x04);
-            tz = rz + rd_f32_mm(m, kin + 0x08);
+            tx = rx + vm_read_f32_mm(m, kin + 0x00);
+            ty = ry + vm_read_f32_mm(m, kin + 0x04);
+            tz = rz + vm_read_f32_mm(m, kin + 0x08);
         } else {
-            tx = rx + rd_f32_mm(m, obj + 0x1B8);
-            ty = ry + rd_f32_mm(m, obj + 0x1BC);
-            tz = rz + rd_f32_mm(m, obj + 0x1C0);
+            tx = rx + vm_read_f32_mm(m, obj + 0x1B8);
+            ty = ry + vm_read_f32_mm(m, obj + 0x1BC);
+            tz = rz + vm_read_f32_mm(m, obj + 0x1C0);
         }
         const float k = scale * inv_dt;
-        lin_x = (tx - rd_f32_mm(m, obj + 0xB0)) * k;
-        lin_y = (ty - rd_f32_mm(m, obj + 0xB4)) * k;
-        lin_z = (tz - rd_f32_mm(m, obj + 0xB8)) * k;
+        lin_x = (tx - vm_read_f32_mm(m, obj + 0xB0)) * k;
+        lin_y = (ty - vm_read_f32_mm(m, obj + 0xB4)) * k;
+        lin_z = (tz - vm_read_f32_mm(m, obj + 0xB8)) * k;
     } else if (kflags & 0x1u) {
-        const float lx = -rd_f32_mm(m, obj + 0x108);
-        const float ly = -rd_f32_mm(m, obj + 0x10C);
-        const float lz = -rd_f32_mm(m, obj + 0x110);
-        const float qx = rd_f32_mm(m, obj + 0xBC);
-        const float qy = rd_f32_mm(m, obj + 0xC0);
-        const float qz = rd_f32_mm(m, obj + 0xC4);
-        const float qw = rd_f32_mm(m, obj + 0xC8);
+        const float lx = -vm_read_f32_mm(m, obj + 0x108);
+        const float ly = -vm_read_f32_mm(m, obj + 0x10C);
+        const float lz = -vm_read_f32_mm(m, obj + 0x110);
+        const float qx = vm_read_f32_mm(m, obj + 0xBC);
+        const float qy = vm_read_f32_mm(m, obj + 0xC0);
+        const float qz = vm_read_f32_mm(m, obj + 0xC4);
+        const float qw = vm_read_f32_mm(m, obj + 0xC8);
         float rx, ry, rz;
         rot_vec_by_quat(qx, qy, qz, qw, lx, ly, lz, rx, ry, rz);
         const float k = scale * inv_dt;
-        lin_x = (rd_f32_mm(m, kin + 0x00) - (rx + rd_f32_mm(m, obj + 0xB0))) * k;
-        lin_y = (rd_f32_mm(m, kin + 0x04) - (ry + rd_f32_mm(m, obj + 0xB4))) * k;
-        lin_z = (rd_f32_mm(m, kin + 0x08) - (rz + rd_f32_mm(m, obj + 0xB8))) * k;
+        lin_x = (vm_read_f32_mm(m, kin + 0x00) - (rx + vm_read_f32_mm(m, obj + 0xB0))) * k;
+        lin_y = (vm_read_f32_mm(m, kin + 0x04) - (ry + vm_read_f32_mm(m, obj + 0xB4))) * k;
+        lin_z = (vm_read_f32_mm(m, kin + 0x08) - (rz + vm_read_f32_mm(m, obj + 0xB8))) * k;
     }
 
     float ang_x = 0.0f, ang_y = 0.0f, ang_z = 0.0f;
     if (kflags & 0x2u) {
-        const float ax = -rd_f32_mm(m, obj + 0x1C4);
-        const float ay = -rd_f32_mm(m, obj + 0x1C8);
-        const float az = -rd_f32_mm(m, obj + 0x1CC);
-        const float aw =  rd_f32_mm(m, obj + 0x1D0);
+        const float ax = -vm_read_f32_mm(m, obj + 0x1C4);
+        const float ay = -vm_read_f32_mm(m, obj + 0x1C8);
+        const float az = -vm_read_f32_mm(m, obj + 0x1CC);
+        const float aw =  vm_read_f32_mm(m, obj + 0x1D0);
 
-        const float bx = rd_f32_mm(m, kin + 0x10);
-        const float by = rd_f32_mm(m, kin + 0x14);
-        const float bz = rd_f32_mm(m, kin + 0x18);
-        const float bw = rd_f32_mm(m, kin + 0x1C);
+        const float bx = vm_read_f32_mm(m, kin + 0x10);
+        const float by = vm_read_f32_mm(m, kin + 0x14);
+        const float bz = vm_read_f32_mm(m, kin + 0x18);
+        const float bw = vm_read_f32_mm(m, kin + 0x1C);
 
         float rx, ry, rz, rw;
         quat_mul(bx, by, bz, bw, ax, ay, az, aw, rx, ry, rz, rw);
@@ -419,19 +412,19 @@ void func_00B4A738(ppu_context* ctx) {
         {
             GuestFrame frame(ctx, 0xA0);
             const uint32_t sp = frame.base;
-            wr_f32_mm(m, sp + 0x80, rx);
-            wr_f32_mm(m, sp + 0x84, ry);
-            wr_f32_mm(m, sp + 0x88, rz);
-            wr_f32_mm(m, sp + 0x8C, rw);
+            vm_write_f32_mm(m, sp + 0x80, rx);
+            vm_write_f32_mm(m, sp + 0x84, ry);
+            vm_write_f32_mm(m, sp + 0x88, rz);
+            vm_write_f32_mm(m, sp + 0x8C, rw);
             ctx->gpr[3] = sp + 0x80;
             ctx->gpr[4] = sp + 0x74;
             ctx->gpr[5] = sp + 0x70;
             ctx->lr = 0x00B4A990;
             run(func_00B49830, ctx);
-            angle = rd_f32_mm(m, sp + 0x70);
-            ax_x  = rd_f32_mm(m, sp + 0x74);
-            ax_y  = rd_f32_mm(m, sp + 0x78);
-            ax_z  = rd_f32_mm(m, sp + 0x7C);
+            angle = vm_read_f32_mm(m, sp + 0x70);
+            ax_x  = vm_read_f32_mm(m, sp + 0x74);
+            ax_y  = vm_read_f32_mm(m, sp + 0x78);
+            ax_z  = vm_read_f32_mm(m, sp + 0x7C);
         }
 
         kin = vm_read32_mm(&m, obj + 0x260);
@@ -468,12 +461,12 @@ void func_00B4A738(ppu_context* ctx) {
         vm_track_write(obj + 0xCC, 25);
     } else {
         vm_write8_mm(&m, obj + 0xE4, 1);
-        wr_f32_mm(m, obj + 0xD8, ang_x);
-        wr_f32_mm(m, obj + 0xDC, ang_y);
-        wr_f32_mm(m, obj + 0xE0, ang_z);
-        wr_f32_mm(m, obj + 0xCC, lin_x);
-        wr_f32_mm(m, obj + 0xD0, lin_y);
-        wr_f32_mm(m, obj + 0xD4, lin_z);
+        vm_write_f32_mm(m, obj + 0xD8, ang_x);
+        vm_write_f32_mm(m, obj + 0xDC, ang_y);
+        vm_write_f32_mm(m, obj + 0xE0, ang_z);
+        vm_write_f32_mm(m, obj + 0xCC, lin_x);
+        vm_write_f32_mm(m, obj + 0xD0, lin_y);
+        vm_write_f32_mm(m, obj + 0xD4, lin_z);
     }
 }
 
@@ -699,9 +692,9 @@ void func_00392F08(ppu_context* ctx) {
 
     int32_t num_hits = 0;
     float best_time = 1.0f;
-    wr_f32_mm(m, sp + 0x70, rd_f32_mm(m, end_ea + 0x0));
-    wr_f32_mm(m, sp + 0x74, rd_f32_mm(m, end_ea + 0x4));
-    wr_f32_mm(m, sp + 0x78, rd_f32_mm(m, end_ea + 0x8));
+    vm_write_f32_mm(m, sp + 0x70, vm_read_f32_mm(m, end_ea + 0x0));
+    vm_write_f32_mm(m, sp + 0x74, vm_read_f32_mm(m, end_ea + 0x4));
+    vm_write_f32_mm(m, sp + 0x78, vm_read_f32_mm(m, end_ea + 0x8));
 
     if ((trace_flg & 0x4u) != 0) {
         init_check_result(m.vb + hits_ea);
@@ -719,26 +712,26 @@ void func_00392F08(ppu_context* ctx) {
             ctx->gpr[4] = 0;
             ctx->lr = 0x0039333C;
             run(func_00582F38, ctx);
-            fast_w32(m, sp + 0x80, (uint32_t)ctx->gpr[3]);
+            vm_fast_write32(m, sp + 0x80, (uint32_t)ctx->gpr[3]);
 
-            const float sx = rd_f32_mm(m, start_ea + 0x0);
-            const float sy = rd_f32_mm(m, start_ea + 0x4);
-            const float sz = rd_f32_mm(m, start_ea + 0x8);
-            const float dx = rd_f32_mm(m, sp + 0x84) - sx;
-            const float dy = rd_f32_mm(m, sp + 0x88) - sy;
-            const float dz = rd_f32_mm(m, sp + 0x8C) - sz;
+            const float sx = vm_read_f32_mm(m, start_ea + 0x0);
+            const float sy = vm_read_f32_mm(m, start_ea + 0x4);
+            const float sz = vm_read_f32_mm(m, start_ea + 0x8);
+            const float dx = vm_read_f32_mm(m, sp + 0x84) - sx;
+            const float dy = vm_read_f32_mm(m, sp + 0x88) - sy;
+            const float dz = vm_read_f32_mm(m, sp + 0x8C) - sz;
             const float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-            const float hit_t = rd_f32_mm(m, sp + 0x9C);
+            const float hit_t = vm_read_f32_mm(m, sp + 0x9C);
             const float scaled_t = (hit_t * (dist + 5.0f)) / (dist + 9.999999747378752e-05f);
             if (best_time - scaled_t >= 0.0f)
                 best_time = scaled_t;
 
-            const float ex = rd_f32_mm(m, end_ea + 0x0) - sx;
-            const float ey = rd_f32_mm(m, end_ea + 0x4) - sy;
-            const float ez = rd_f32_mm(m, end_ea + 0x8) - sz;
-            wr_f32_mm(m, sp + 0x70, best_time * ex + sx);
-            wr_f32_mm(m, sp + 0x74, best_time * ey + sy);
-            wr_f32_mm(m, sp + 0x78, best_time * ez + sz);
+            const float ex = vm_read_f32_mm(m, end_ea + 0x0) - sx;
+            const float ey = vm_read_f32_mm(m, end_ea + 0x4) - sy;
+            const float ez = vm_read_f32_mm(m, end_ea + 0x8) - sz;
+            vm_write_f32_mm(m, sp + 0x70, best_time * ex + sx);
+            vm_write_f32_mm(m, sp + 0x74, best_time * ey + sy);
+            vm_write_f32_mm(m, sp + 0x78, best_time * ez + sz);
             num_hits = 1;
         }
     }
@@ -746,10 +739,10 @@ void func_00392F08(ppu_context* ctx) {
     const bool skip_hash = ((double)best_time <= 1e-8) ||
                            (num_hits != 0 && (trace_flg & 0x200u) != 0);
     if (!skip_hash && (trace_flg & 0x209Bu) != 0) {
-        const uint32_t hash = fast32(m, world + 0x128);
+        const uint32_t hash = vm_fast_read32(m, world + 0x128);
         if (hash != 0) {
-            const uint32_t vtbl = fast32(m, hash);
-            const uint32_t opd  = fast32(m, vtbl + 0x14);
+            const uint32_t vtbl = vm_fast_read32(m, hash);
+            const uint32_t opd  = vm_fast_read32(m, vtbl + 0x14);
             ctx->gpr[3]  = hash;
             ctx->gpr[4]  = mem_stack;
             ctx->gpr[5]  = sp + 0x70;
@@ -763,11 +756,11 @@ void func_00392F08(ppu_context* ctx) {
 
             uint32_t node = (uint32_t)ctx->gpr[3];
             while (node != 0 && (uint32_t)num_hits < 64u) {
-                const float t = rd_f32_mm(m, node + 0x20) * best_time;
-                wr_f32_mm(m, node + 0x20, t);
+                const float t = vm_read_f32_mm(m, node + 0x20) * best_time;
+                vm_write_f32_mm(m, node + 0x20, t);
                 std::memcpy(m.vb + hits_ea + (uint32_t)num_hits * 0x4Cu, m.vb + node, 0x4C);
                 num_hits++;
-                node = fast32(m, node);
+                node = vm_fast_read32(m, node);
             }
         }
     }
@@ -787,24 +780,24 @@ void func_00392F08(ppu_context* ctx) {
     }
 
     const uint32_t total_bytes = (uint32_t)num_hits * 0x4Cu;
-    uint32_t top = (fast32(m, mem_stack + 0x0) + 7u) & ~7u;
-    uint32_t end = fast32(m, mem_stack + 0x4);
+    uint32_t top = (vm_fast_read32(m, mem_stack + 0x0) + 7u) & ~7u;
+    uint32_t end = vm_fast_read32(m, mem_stack + 0x4);
     uint32_t next_top = top + total_bytes;
     if (next_top > end) {
         ctx->gpr[3] = mem_stack;
         ctx->gpr[4] = (int64_t)(int32_t)(total_bytes + 8u);
         ctx->lr = 0x00393098;
         run(func_000B902C, ctx);
-        top = (fast32(m, mem_stack + 0x0) + 7u) & ~7u;
+        top = (vm_fast_read32(m, mem_stack + 0x0) + 7u) & ~7u;
         next_top = top + total_bytes;
     }
-    fast_w32(m, mem_stack + 0x0, next_top);
+    vm_fast_write32(m, mem_stack + 0x0, next_top);
 
     uint32_t dst = top;
     for (int32_t i = 0; i < num_hits; ++i) {
         std::memcpy(m.vb + dst, m.vb + hits_ea + (uint32_t)i * 0x4Cu, 0x4C);
         const uint32_t next_ptr = (i + 1 < num_hits) ? (dst + 0x4Cu) : 0u;
-        fast_w32(m, dst, next_ptr);
+        vm_fast_write32(m, dst, next_ptr);
         dst += 0x4Cu;
     }
 
@@ -820,42 +813,42 @@ void func_005CCB00(ppu_context* ctx) {
     const uint32_t sp = frame.base;
     const ppu_mm m = ppu_mm_take();
 
-    const float sc_scale = rd_f32_mm(m, skel_comp + 0x1B8);
-    float sx = rd_f32_mm(m, skel_comp + 0x1BC) * sc_scale;
-    float sy = rd_f32_mm(m, skel_comp + 0x1C0) * sc_scale;
-    float sz = rd_f32_mm(m, skel_comp + 0x1C4) * sc_scale;
+    const float sc_scale = vm_read_f32_mm(m, skel_comp + 0x1B8);
+    float sx = vm_read_f32_mm(m, skel_comp + 0x1BC) * sc_scale;
+    float sy = vm_read_f32_mm(m, skel_comp + 0x1C0) * sc_scale;
+    float sz = vm_read_f32_mm(m, skel_comp + 0x1C4) * sc_scale;
 
-    const uint32_t owner = fast32(m, skel_comp + 0x4C);
+    const uint32_t owner = vm_fast_read32(m, skel_comp + 0x4C);
     if (owner != 0) {
-        const float os = rd_f32_mm(m, owner + 0x6C);
-        sx *= rd_f32_mm(m, owner + 0x70) * os;
-        sy *= rd_f32_mm(m, owner + 0x74) * os;
-        sz *= rd_f32_mm(m, owner + 0x78) * os;
+        const float os = vm_read_f32_mm(m, owner + 0x6C);
+        sx *= vm_read_f32_mm(m, owner + 0x70) * os;
+        sy *= vm_read_f32_mm(m, owner + 0x74) * os;
+        sz *= vm_read_f32_mm(m, owner + 0x78) * os;
     }
-    wr_f32_mm(m, sp + 0xB0, sx);
-    wr_f32_mm(m, sp + 0xB4, sy);
-    wr_f32_mm(m, sp + 0xB8, sz);
+    vm_write_f32_mm(m, sp + 0xB0, sx);
+    vm_write_f32_mm(m, sp + 0xB4, sy);
+    vm_write_f32_mm(m, sp + 0xB8, sz);
 
-    const float eps        = rd_f32_mm(m, 0x005CCAECu);
-    const float min_len_sq = rd_f32_mm(m, 0x005CCAF0u);
-    const float one_val    = rd_f32_mm(m, 0x005CCAF4u);
+    const float eps        = vm_read_f32_mm(m, 0x005CCAECu);
+    const float min_len_sq = vm_read_f32_mm(m, 0x005CCAF0u);
+    const float one_val    = vm_read_f32_mm(m, 0x005CCAF4u);
 
     float bmin_x = 0.0f, bmin_y = 0.0f, bmin_z = 0.0f;
     float bmax_x = 0.0f, bmax_y = 0.0f, bmax_z = 0.0f;
     uint8_t bvalid = 0;
 
     if (fabsf(sx - sy) < eps && fabsf(sy - sz) < eps) {
-        const bool all_bodies = ((fast32(m, skel_comp + 0x3A8) >> 27) & 1u) != 0;
-        const int32_t count = all_bodies ? (int32_t)fast32(m, phys_asset + 0x40)
-                                         : (int32_t)fast32(m, phys_asset + 0x88);
-        const uint32_t idx_arr  = all_bodies ? 0u : fast32(m, phys_asset + 0x84);
-        const uint32_t body_arr = fast32(m, phys_asset + 0x3C);
+        const bool all_bodies = ((vm_fast_read32(m, skel_comp + 0x3A8) >> 27) & 1u) != 0;
+        const int32_t count = all_bodies ? (int32_t)vm_fast_read32(m, phys_asset + 0x40)
+                                         : (int32_t)vm_fast_read32(m, phys_asset + 0x88);
+        const uint32_t idx_arr  = all_bodies ? 0u : vm_fast_read32(m, phys_asset + 0x84);
+        const uint32_t body_arr = vm_fast_read32(m, phys_asset + 0x3C);
 
         for (int32_t i = 0; i < count; ++i) {
-            const uint32_t body_idx = all_bodies ? (uint32_t)i : fast32(m, idx_arr + (uint32_t)i * 4u);
-            const uint32_t body = fast32(m, body_arr + body_idx * 4u);
+            const uint32_t body_idx = all_bodies ? (uint32_t)i : vm_fast_read32(m, idx_arr + (uint32_t)i * 4u);
+            const uint32_t body = vm_fast_read32(m, body_arr + body_idx * 4u);
 
-            const uint64_t fname = ((uint64_t)fast32(m, body + 0x84) << 32) | fast32(m, body + 0x88);
+            const uint64_t fname = ((uint64_t)vm_fast_read32(m, body + 0x84) << 32) | vm_fast_read32(m, body + 0x88);
             ctx->gpr[3] = skel_comp;
             ctx->gpr[4] = fname;
             ctx->lr = 0x005CCDC0;
@@ -869,9 +862,9 @@ void func_005CCB00(ppu_context* ctx) {
             ctx->lr = 0x005CCDD8;
             run(func_00529DC0, ctx);
 
-            float m00 = rd_f32_mm(m, sp + 0x70), m01 = rd_f32_mm(m, sp + 0x74), m02 = rd_f32_mm(m, sp + 0x78);
-            float m10 = rd_f32_mm(m, sp + 0x80), m11 = rd_f32_mm(m, sp + 0x84), m12 = rd_f32_mm(m, sp + 0x88);
-            float m20 = rd_f32_mm(m, sp + 0x90), m21 = rd_f32_mm(m, sp + 0x94), m22 = rd_f32_mm(m, sp + 0x98);
+            float m00 = vm_read_f32_mm(m, sp + 0x70), m01 = vm_read_f32_mm(m, sp + 0x74), m02 = vm_read_f32_mm(m, sp + 0x78);
+            float m10 = vm_read_f32_mm(m, sp + 0x80), m11 = vm_read_f32_mm(m, sp + 0x84), m12 = vm_read_f32_mm(m, sp + 0x88);
+            float m20 = vm_read_f32_mm(m, sp + 0x90), m21 = vm_read_f32_mm(m, sp + 0x94), m22 = vm_read_f32_mm(m, sp + 0x98);
 
             const float c0 = m11 * m22 - m12 * m21;
             const float c1 = m01 * m22 - m02 * m21;
@@ -887,9 +880,9 @@ void func_005CCB00(ppu_context* ctx) {
             const float s1 = (l1 >= min_len_sq) ? (1.0f / sqrtf(l1)) : one_val;
             const float s2 = (l2 >= min_len_sq) ? (1.0f / sqrtf(l2)) : one_val;
 
-            wr_f32_mm(m, sp + 0x70, m00 * s0); wr_f32_mm(m, sp + 0x74, m01 * s0); wr_f32_mm(m, sp + 0x78, m02 * s0);
-            wr_f32_mm(m, sp + 0x80, m10 * s1); wr_f32_mm(m, sp + 0x84, m11 * s1); wr_f32_mm(m, sp + 0x88, m12 * s1);
-            wr_f32_mm(m, sp + 0x90, m20 * s2); wr_f32_mm(m, sp + 0x94, m21 * s2); wr_f32_mm(m, sp + 0x98, m22 * s2);
+            vm_write_f32_mm(m, sp + 0x70, m00 * s0); vm_write_f32_mm(m, sp + 0x74, m01 * s0); vm_write_f32_mm(m, sp + 0x78, m02 * s0);
+            vm_write_f32_mm(m, sp + 0x80, m10 * s1); vm_write_f32_mm(m, sp + 0x84, m11 * s1); vm_write_f32_mm(m, sp + 0x88, m12 * s1);
+            vm_write_f32_mm(m, sp + 0x90, m20 * s2); vm_write_f32_mm(m, sp + 0x94, m21 * s2); vm_write_f32_mm(m, sp + 0x98, m22 * s2);
 
             ctx->gpr[3] = sp + 0x100;
             ctx->gpr[4] = body + 0x48;
@@ -902,8 +895,8 @@ void func_005CCB00(ppu_context* ctx) {
             if (!nv)
                 continue;
 
-            const float nx0 = rd_f32_mm(m, sp + 0x100), ny0 = rd_f32_mm(m, sp + 0x104), nz0 = rd_f32_mm(m, sp + 0x108);
-            const float nx1 = rd_f32_mm(m, sp + 0x10C), ny1 = rd_f32_mm(m, sp + 0x110), nz1 = rd_f32_mm(m, sp + 0x114);
+            const float nx0 = vm_read_f32_mm(m, sp + 0x100), ny0 = vm_read_f32_mm(m, sp + 0x104), nz0 = vm_read_f32_mm(m, sp + 0x108);
+            const float nx1 = vm_read_f32_mm(m, sp + 0x10C), ny1 = vm_read_f32_mm(m, sp + 0x110), nz1 = vm_read_f32_mm(m, sp + 0x114);
             if (!bvalid) {
                 bmin_x = nx0; bmin_y = ny0; bmin_z = nz0;
                 bmax_x = nx1; bmax_y = ny1; bmax_z = nz1;
@@ -920,19 +913,19 @@ void func_005CCB00(ppu_context* ctx) {
     }
 
     if (!bvalid) {
-        bmin_x = bmax_x = rd_f32_mm(m, skel_comp + 0xC0);
-        bmin_y = bmax_y = rd_f32_mm(m, skel_comp + 0xC4);
-        bmin_z = bmax_z = rd_f32_mm(m, skel_comp + 0xC8);
+        bmin_x = bmax_x = vm_read_f32_mm(m, skel_comp + 0xC0);
+        bmin_y = bmax_y = vm_read_f32_mm(m, skel_comp + 0xC4);
+        bmin_z = bmax_z = vm_read_f32_mm(m, skel_comp + 0xC8);
         bvalid = 1;
     }
 
-    wr_f32_mm(m, out_box + 0x00, bmin_x);
-    wr_f32_mm(m, out_box + 0x04, bmin_y);
-    wr_f32_mm(m, out_box + 0x08, bmin_z);
-    wr_f32_mm(m, out_box + 0x0C, bmax_x);
-    wr_f32_mm(m, out_box + 0x10, bmax_y);
-    wr_f32_mm(m, out_box + 0x14, bmax_z);
-    fast_w32(m, out_box + 0x18, (uint32_t)bvalid << 24);
+    vm_write_f32_mm(m, out_box + 0x00, bmin_x);
+    vm_write_f32_mm(m, out_box + 0x04, bmin_y);
+    vm_write_f32_mm(m, out_box + 0x08, bmin_z);
+    vm_write_f32_mm(m, out_box + 0x0C, bmax_x);
+    vm_write_f32_mm(m, out_box + 0x10, bmax_y);
+    vm_write_f32_mm(m, out_box + 0x14, bmax_z);
+    vm_fast_write32(m, out_box + 0x18, (uint32_t)bvalid << 24);
 }
 
 namespace {
@@ -1019,22 +1012,22 @@ void func_00AD0C68(ppu_context* ctx) {
     }
 
     {
-        const uint32_t beg = fast32(m, scene + 0x2E4);
-        const uint32_t end = fast32(m, scene + 0x2E8);
+        const uint32_t beg = vm_fast_read32(m, scene + 0x2E4);
+        const uint32_t end = vm_fast_read32(m, scene + 0x2E8);
         if ((uint32_t)((end - beg) + 3u) > 6u) {
             uint32_t idx = 0;
             for (;;) {
-                const uint32_t cur_beg = fast32(m, scene + 0x2E4);
-                const uint32_t cur_end = fast32(m, scene + 0x2E8);
+                const uint32_t cur_beg = vm_fast_read32(m, scene + 0x2E4);
+                const uint32_t cur_end = vm_fast_read32(m, scene + 0x2E8);
                 const uint32_t n = (uint32_t)((int32_t)(cur_end - cur_beg) >> 2);
                 if (idx >= n) break;
-                const uint32_t node = fast32(m, cur_beg + idx * 4u);
-                const uint32_t body = fast32(m, node + 0x20);
+                const uint32_t node = vm_fast_read32(m, cur_beg + idx * 4u);
+                const uint32_t body = vm_fast_read32(m, node + 0x20);
                 idx++;
                 if (vm_read8_mm(&m, body + 0x54) != 0) continue;
 
                 std::memset(m.vb + sp + 0x74, 0, 0x18);
-                ctx->gpr[3] = fast32(m, body + 0xE8);
+                ctx->gpr[3] = vm_fast_read32(m, body + 0xE8);
                 ctx->gpr[4] = 2;
                 ctx->gpr[5] = sp + 0x74;
                 ctx->gpr[6] = 0x18;
@@ -1045,7 +1038,7 @@ void func_00AD0C68(ppu_context* ctx) {
         }
     }
 
-    const uint32_t sub150 = fast32(m, scene + 0x150);
+    const uint32_t sub150 = vm_fast_read32(m, scene + 0x150);
     if (sub150 != 0) {
         ctx->gpr[3] = sub150;
         ctx->lr = 0x00AD107C;
@@ -1053,23 +1046,23 @@ void func_00AD0C68(ppu_context* ctx) {
     }
 
     {
-        const uint32_t beg = fast32(m, scene + 0xFC);
-        const uint32_t end = fast32(m, scene + 0x100);
+        const uint32_t beg = vm_fast_read32(m, scene + 0xFC);
+        const uint32_t end = vm_fast_read32(m, scene + 0x100);
         if ((uint32_t)((end - beg) + 3u) > 6u) {
             uint32_t idx = 0;
             for (;;) {
-                const uint32_t cur_beg = fast32(m, scene + 0xFC);
-                const uint32_t cur_end = fast32(m, scene + 0x100);
+                const uint32_t cur_beg = vm_fast_read32(m, scene + 0xFC);
+                const uint32_t cur_end = vm_fast_read32(m, scene + 0x100);
                 const uint32_t n = (uint32_t)((int32_t)(cur_end - cur_beg) >> 2);
                 if (idx >= n) break;
-                fast_w32(m, sp + 0x70, 0);
-                ctx->gpr[3] = fast32(m, cur_beg + idx * 4u);
+                vm_fast_write32(m, sp + 0x70, 0);
+                ctx->gpr[3] = vm_fast_read32(m, cur_beg + idx * 4u);
                 ctx->gpr[4] = sp + 0x70;
                 ctx->lr = (err_ea == 0) ? 0x00AD10D4 : 0x00AD14A8;
                 run(func_00AA6870, ctx);
-                if (err_ea != 0 && fast32(m, err_ea) == 0) {
-                    const uint32_t e = fast32(m, sp + 0x70);
-                    if (e != 0) fast_w32(m, err_ea, e);
+                if (err_ea != 0 && vm_fast_read32(m, err_ea) == 0) {
+                    const uint32_t e = vm_fast_read32(m, sp + 0x70);
+                    if (e != 0) vm_fast_write32(m, err_ea, e);
                 }
                 idx++;
             }
@@ -1077,36 +1070,36 @@ void func_00AD0C68(ppu_context* ctx) {
     }
 
     {
-        uint32_t count = fast32(m, scene + 0x18);
-        const uint32_t arr = fast32(m, scene + 0x1C);
+        uint32_t count = vm_fast_read32(m, scene + 0x18);
+        const uint32_t arr = vm_fast_read32(m, scene + 0x1C);
         uint32_t i = 0;
         while (i < count) {
-            const uint32_t body = fast32(m, arr + i * 4u);
+            const uint32_t body = vm_fast_read32(m, arr + i * 4u);
             const uint32_t b104 = body + 0x104u;
             const uint16_t slot = vm_read16_mm(&m, b104 + 0x20);
             if (slot != 0xFFFFu) {
-                const uint32_t f8 = fast32(m, b104 + 0x8) & ~0x2u;
-                fast_w32(m, b104 + 0x8, f8);
+                const uint32_t f8 = vm_fast_read32(m, b104 + 0x8) & ~0x2u;
+                vm_fast_write32(m, b104 + 0x8, f8);
                 const uint32_t idx8 = vm_read8_mm(&m, b104 + 0x23);
-                const uint32_t mgr = fast32(m, scene + 0x160u + idx8 * 4u + 4u);
+                const uint32_t mgr = vm_fast_read32(m, scene + 0x160u + idx8 * 4u + 4u);
                 ctx->gpr[3] = mgr;
                 ctx->gpr[4] = b104;
                 call_vfn_toc_mm(ctx, m, mgr, 0x14, 0x00AD1208);
 
                 const uint16_t slot2 = vm_read16_mm(&m, b104 + 0x20);
                 if (slot2 != 0xFFFFu) {
-                    const uint32_t f8b = fast32(m, b104 + 0x8);
+                    const uint32_t f8b = vm_fast_read32(m, b104 + 0x8);
                     if ((f8b & 0x2u) == 0) {
-                        fast_w32(m, b104 + 0x8, f8b | 0x2u);
-                        const uint32_t cb_ptr = fast32(m, (uint32_t)(0x019AF8F8u - 0x5194u));
-                        const uint32_t cb_opd = fast32(m, cb_ptr);
+                        vm_fast_write32(m, b104 + 0x8, f8b | 0x2u);
+                        const uint32_t cb_ptr = vm_fast_read32(m, (uint32_t)(0x019AF8F8u - 0x5194u));
+                        const uint32_t cb_opd = vm_fast_read32(m, cb_ptr);
                         if (cb_opd != 0) {
-                            const uint32_t b18 = fast32(m, b104 + 0x18);
-                            const uint32_t base10 = fast32(m, b18 + 0x10);
-                            ctx->gpr[3] = fast32(m, b104 + 0x4);
+                            const uint32_t b18 = vm_fast_read32(m, b104 + 0x18);
+                            const uint32_t base10 = vm_fast_read32(m, b18 + 0x10);
+                            ctx->gpr[3] = vm_fast_read32(m, b104 + 0x4);
                             ctx->gpr[4] = base10 + (uint32_t)slot2 * 24u;
-                            ctx->ctr    = fast32(m, cb_opd);
-                            ctx->gpr[2] = fast32(m, cb_opd + 4);
+                            ctx->ctr    = vm_fast_read32(m, cb_opd);
+                            ctx->gpr[2] = vm_fast_read32(m, cb_opd + 4);
                             ctx->lr     = 0x00AD127C;
                             guest_icall(ctx);
                             ctx->gpr[2] = 0x019AF8F8ULL;
@@ -1115,16 +1108,16 @@ void func_00AD0C68(ppu_context* ctx) {
                 }
             }
 
-            const uint32_t f14c = fast32(m, body + 0x14C);
+            const uint32_t f14c = vm_fast_read32(m, body + 0x14C);
             const bool keep = (f14c & 0x4u) != 0;
-            fast_w32(m, body + 0x14C, f14c & ~0x8u);
+            vm_fast_write32(m, body + 0x14C, f14c & ~0x8u);
             if (!keep) {
                 count--;
-                const uint32_t new_n = fast32(m, scene + 0x18) - 1u;
-                const uint32_t cur_arr = fast32(m, scene + 0x1C);
-                fast_w32(m, scene + 0x18, new_n);
-                fast_w32(m, cur_arr + i * 4u, fast32(m, cur_arr + new_n * 4u));
-                fast_w32(m, body + 0x14C, fast32(m, body + 0x14C) & ~0x2u);
+                const uint32_t new_n = vm_fast_read32(m, scene + 0x18) - 1u;
+                const uint32_t cur_arr = vm_fast_read32(m, scene + 0x1C);
+                vm_fast_write32(m, scene + 0x18, new_n);
+                vm_fast_write32(m, cur_arr + i * 4u, vm_fast_read32(m, cur_arr + new_n * 4u));
+                vm_fast_write32(m, body + 0x14C, vm_fast_read32(m, body + 0x14C) & ~0x2u);
             } else {
                 i++;
             }
@@ -1136,9 +1129,9 @@ void func_00AD0C68(ppu_context* ctx) {
     run(func_00BA2CB8, ctx);
 
     {
-        uint32_t p = fast32(m, scene + 0xB0);
-        while (p != fast32(m, scene + 0xB4)) {
-            ctx->gpr[3] = fast32(m, p);
+        uint32_t p = vm_fast_read32(m, scene + 0xB0);
+        while (p != vm_fast_read32(m, scene + 0xB4)) {
+            ctx->gpr[3] = vm_fast_read32(m, p);
             p += 4u;
             ctx->lr = 0x00AD12E8;
             run(func_00BE77F4, ctx);
@@ -1202,14 +1195,14 @@ inline bool compute_shape_bounds_fast(const ppu_mm& m, uint32_t geom,
     const uint32_t type = vm_read32_mm(&m, geom + 0x14);
     switch (type) {
     case 1: {
-        const float r = rd_f32_mm(m, geom + 0x1C);
+        const float r = vm_read_f32_mm(m, geom + 0x1C);
         out_c[0] = px; out_c[1] = py; out_c[2] = pz;
         out_e[0] = r;  out_e[1] = r;  out_e[2] = r;
         return true;
     }
     case 3: {
-        const float radius = rd_f32_mm(m, geom + 0x1C);
-        const float half_h = rd_f32_mm(m, geom + 0x20);
+        const float radius = vm_read_f32_mm(m, geom + 0x1C);
+        const float half_h = vm_read_f32_mm(m, geom + 0x20);
         const float ax = 1.0f - 2.0f * (qy * qy + qz * qz);
         const float ay = 2.0f * (qy * qx + qz * qw);
         const float az = 2.0f * (qz * qx - qy * qw);
@@ -1220,17 +1213,17 @@ inline bool compute_shape_bounds_fast(const ppu_mm& m, uint32_t geom,
         return true;
     }
     case 5: {
-        const float lex = rd_f32_mm(m, geom + 0x1C);
-        const float ley = rd_f32_mm(m, geom + 0x20);
-        const float lez = rd_f32_mm(m, geom + 0x24);
+        const float lex = vm_read_f32_mm(m, geom + 0x1C);
+        const float ley = vm_read_f32_mm(m, geom + 0x20);
+        const float lez = vm_read_f32_mm(m, geom + 0x24);
         obb_to_aabb(px, py, pz, qx, qy, qz, qw, 0.0f, 0.0f, 0.0f, lex, ley, lez, out_c, out_e);
         return true;
     }
     case 6:
     case 7: {
         const uint32_t b = vm_read32_mm(&m, geom + 0x1C);
-        const float min_x = rd_f32_mm(m, b + 0x0),  min_y = rd_f32_mm(m, b + 0x4),  min_z = rd_f32_mm(m, b + 0x8);
-        const float max_x = rd_f32_mm(m, b + 0xC),  max_y = rd_f32_mm(m, b + 0x10), max_z = rd_f32_mm(m, b + 0x14);
+        const float min_x = vm_read_f32_mm(m, b + 0x0),  min_y = vm_read_f32_mm(m, b + 0x4),  min_z = vm_read_f32_mm(m, b + 0x8);
+        const float max_x = vm_read_f32_mm(m, b + 0xC),  max_y = vm_read_f32_mm(m, b + 0x10), max_z = vm_read_f32_mm(m, b + 0x14);
         const float lex = (max_x - min_x) * 0.5f;
         const float ley = (max_y - min_y) * 0.5f;
         const float lez = (max_z - min_z) * 0.5f;
@@ -1252,79 +1245,79 @@ void func_00B44FA8(ppu_context* ctx) {
     if (body != 0) {
         const uint32_t ts = vm_read32_mm(&m, body + 0x140);
         if (ts != vm_read32_mm(&m, shape + 0x2C)) {
-            const float bx = rd_f32_mm(m, body + 0x130), by = rd_f32_mm(m, body + 0x134),
-                        bz = rd_f32_mm(m, body + 0x138), bw = rd_f32_mm(m, body + 0x13C);
-            const float lx = rd_f32_mm(m, shape + 0xA0), ly = rd_f32_mm(m, shape + 0xA4),
-                        lz = rd_f32_mm(m, shape + 0xA8), lw = rd_f32_mm(m, shape + 0xAC);
-            const float lpx = rd_f32_mm(m, shape + 0x94), lpy = rd_f32_mm(m, shape + 0x98), lpz = rd_f32_mm(m, shape + 0x9C);
+            const float bx = vm_read_f32_mm(m, body + 0x130), by = vm_read_f32_mm(m, body + 0x134),
+                        bz = vm_read_f32_mm(m, body + 0x138), bw = vm_read_f32_mm(m, body + 0x13C);
+            const float lx = vm_read_f32_mm(m, shape + 0xA0), ly = vm_read_f32_mm(m, shape + 0xA4),
+                        lz = vm_read_f32_mm(m, shape + 0xA8), lw = vm_read_f32_mm(m, shape + 0xAC);
+            const float lpx = vm_read_f32_mm(m, shape + 0x94), lpy = vm_read_f32_mm(m, shape + 0x98), lpz = vm_read_f32_mm(m, shape + 0x9C);
             float wx, wy, wz, ww;
             quat_mul(bx, by, bz, bw, lx, ly, lz, lw, wx, wy, wz, ww);
             float r[9];
             quat_to_mat3(wx, wy, wz, ww, r);
             float rx, ry, rz;
             rot_vec_by_quat(bx, by, bz, bw, lpx, lpy, lpz, rx, ry, rz);
-            const float px = rx + rd_f32_mm(m, body + 0x124);
-            const float py = ry + rd_f32_mm(m, body + 0x128);
-            const float pz = rz + rd_f32_mm(m, body + 0x12C);
-            for (int i = 0; i < 9; ++i) wr_f32_mm(m, shape + 0x30u + 4u * (uint32_t)i, r[i]);
-            wr_f32_mm(m, shape + 0x54, px);
-            wr_f32_mm(m, shape + 0x58, py);
-            wr_f32_mm(m, shape + 0x5C, pz);
+            const float px = rx + vm_read_f32_mm(m, body + 0x124);
+            const float py = ry + vm_read_f32_mm(m, body + 0x128);
+            const float pz = rz + vm_read_f32_mm(m, body + 0x12C);
+            for (int i = 0; i < 9; ++i) vm_write_f32_mm(m, shape + 0x30u + 4u * (uint32_t)i, r[i]);
+            vm_write_f32_mm(m, shape + 0x54, px);
+            vm_write_f32_mm(m, shape + 0x58, py);
+            vm_write_f32_mm(m, shape + 0x5C, pz);
             vm_write32_mm(&m, shape + 0x2C, ts);
         }
     }
-    const float ex = rd_f32_mm(m, shape + 0x16C);
-    const float ey = rd_f32_mm(m, shape + 0x170);
-    const float ez = rd_f32_mm(m, shape + 0x174);
-    const float r00 = rd_f32_mm(m, shape + 0x30), r01 = rd_f32_mm(m, shape + 0x34), r02 = rd_f32_mm(m, shape + 0x38);
-    const float r10 = rd_f32_mm(m, shape + 0x3C), r11 = rd_f32_mm(m, shape + 0x40), r12 = rd_f32_mm(m, shape + 0x44);
-    const float r20 = rd_f32_mm(m, shape + 0x48), r21 = rd_f32_mm(m, shape + 0x4C), r22 = rd_f32_mm(m, shape + 0x50);
-    const float cx = rd_f32_mm(m, shape + 0x54), cy = rd_f32_mm(m, shape + 0x58), cz = rd_f32_mm(m, shape + 0x5C);
+    const float ex = vm_read_f32_mm(m, shape + 0x16C);
+    const float ey = vm_read_f32_mm(m, shape + 0x170);
+    const float ez = vm_read_f32_mm(m, shape + 0x174);
+    const float r00 = vm_read_f32_mm(m, shape + 0x30), r01 = vm_read_f32_mm(m, shape + 0x34), r02 = vm_read_f32_mm(m, shape + 0x38);
+    const float r10 = vm_read_f32_mm(m, shape + 0x3C), r11 = vm_read_f32_mm(m, shape + 0x40), r12 = vm_read_f32_mm(m, shape + 0x44);
+    const float r20 = vm_read_f32_mm(m, shape + 0x48), r21 = vm_read_f32_mm(m, shape + 0x4C), r22 = vm_read_f32_mm(m, shape + 0x50);
+    const float cx = vm_read_f32_mm(m, shape + 0x54), cy = vm_read_f32_mm(m, shape + 0x58), cz = vm_read_f32_mm(m, shape + 0x5C);
     const float hx = fabsf(ex * r00) + fabsf(ey * r01) + fabsf(ez * r02);
     const float hy = fabsf(ex * r10) + fabsf(ey * r11) + fabsf(ez * r12);
     const float hz = fabsf(ex * r20) + fabsf(ey * r21) + fabsf(ez * r22);
-    wr_f32_mm(m, out + 0x0,  cx - hx);
-    wr_f32_mm(m, out + 0x4,  cy - hy);
-    wr_f32_mm(m, out + 0x8,  cz - hz);
-    wr_f32_mm(m, out + 0xC,  cx + hx);
-    wr_f32_mm(m, out + 0x10, cy + hy);
-    wr_f32_mm(m, out + 0x14, cz + hz);
+    vm_write_f32_mm(m, out + 0x0,  cx - hx);
+    vm_write_f32_mm(m, out + 0x4,  cy - hy);
+    vm_write_f32_mm(m, out + 0x8,  cz - hz);
+    vm_write_f32_mm(m, out + 0xC,  cx + hx);
+    vm_write_f32_mm(m, out + 0x10, cy + hy);
+    vm_write_f32_mm(m, out + 0x14, cz + hz);
 }
 
 void func_00B49908(ppu_context* ctx) {
     const ppu_mm m = ppu_mm_take();
     const uint32_t body = (uint32_t)ctx->gpr[3];
-    const float c2b_x = -rd_f32_mm(m, body + 0x114), c2b_y = -rd_f32_mm(m, body + 0x118),
-                c2b_z = -rd_f32_mm(m, body + 0x11C), c2b_w =  rd_f32_mm(m, body + 0x120);
-    const float b2w_x =  rd_f32_mm(m, body + 0xBC),  b2w_y =  rd_f32_mm(m, body + 0xC0),
-                b2w_z =  rd_f32_mm(m, body + 0xC4),  b2w_w =  rd_f32_mm(m, body + 0xC8);
+    const float c2b_x = -vm_read_f32_mm(m, body + 0x114), c2b_y = -vm_read_f32_mm(m, body + 0x118),
+                c2b_z = -vm_read_f32_mm(m, body + 0x11C), c2b_w =  vm_read_f32_mm(m, body + 0x120);
+    const float b2w_x =  vm_read_f32_mm(m, body + 0xBC),  b2w_y =  vm_read_f32_mm(m, body + 0xC0),
+                b2w_z =  vm_read_f32_mm(m, body + 0xC4),  b2w_w =  vm_read_f32_mm(m, body + 0xC8);
     float qx, qy, qz, qw;
     quat_mul(b2w_x, b2w_y, b2w_z, b2w_w, c2b_x, c2b_y, c2b_z, c2b_w, qx, qy, qz, qw);
-    wr_f32_mm(m, body + 0x130, qx);
-    wr_f32_mm(m, body + 0x134, qy);
-    wr_f32_mm(m, body + 0x138, qz);
-    wr_f32_mm(m, body + 0x13C, qw);
+    vm_write_f32_mm(m, body + 0x130, qx);
+    vm_write_f32_mm(m, body + 0x134, qy);
+    vm_write_f32_mm(m, body + 0x138, qz);
+    vm_write_f32_mm(m, body + 0x13C, qw);
     float rx, ry, rz;
     rot_vec_by_quat(qx, qy, qz, qw,
-                    rd_f32_mm(m, body + 0x108), rd_f32_mm(m, body + 0x10C), rd_f32_mm(m, body + 0x110),
+                    vm_read_f32_mm(m, body + 0x108), vm_read_f32_mm(m, body + 0x10C), vm_read_f32_mm(m, body + 0x110),
                     rx, ry, rz);
-    wr_f32_mm(m, body + 0x124, rd_f32_mm(m, body + 0xB0) - rx);
-    wr_f32_mm(m, body + 0x128, rd_f32_mm(m, body + 0xB4) - ry);
-    wr_f32_mm(m, body + 0x12C, rd_f32_mm(m, body + 0xB8) - rz);
+    vm_write_f32_mm(m, body + 0x124, vm_read_f32_mm(m, body + 0xB0) - rx);
+    vm_write_f32_mm(m, body + 0x128, vm_read_f32_mm(m, body + 0xB4) - ry);
+    vm_write_f32_mm(m, body + 0x12C, vm_read_f32_mm(m, body + 0xB8) - rz);
 
-    const uint32_t f14c = fast32(m, body + 0x14C);
-    fast_w32(m, body + 0x140, fast32(m, body + 0x140) + 1u);
+    const uint32_t f14c = vm_fast_read32(m, body + 0x14C);
+    vm_fast_write32(m, body + 0x140, vm_fast_read32(m, body + 0x140) + 1u);
 
-    const uint32_t beg = fast32(m, body + 0x48);
-    const uint32_t end = fast32(m, body + 0x4C);
+    const uint32_t beg = vm_fast_read32(m, body + 0x48);
+    const uint32_t end = vm_fast_read32(m, body + 0x4C);
     if (beg == end) return;
 
     const uint64_t saved_lr = ctx->lr;
     if (f14c & 0x2000u) {
         GuestFrame frame(ctx, 0xA0);
         for (uint32_t p = beg; p != end; p += 4u) {
-            const uint32_t s = fast32(m, p);
-            if (fast32(m, s + 8u) != 0u) continue;
+            const uint32_t s = vm_fast_read32(m, p);
+            if (vm_fast_read32(m, s + 8u) != 0u) continue;
             const uint32_t obj = s - 4u;
             if (obj == 0u) break;
             ctx->gpr[3] = obj;
@@ -1334,29 +1327,29 @@ void func_00B49908(ppu_context* ctx) {
         return;
     }
     if (vm_read8_mm(&m, body + 0x54) != 0u) return;
-    uint32_t scene = fast32(m, body + 0x144);
-    const uint32_t b_flag = fast32(m, fast32(m, scene + 0x3B8) + 0xC8);
+    uint32_t scene = vm_fast_read32(m, body + 0x144);
+    const uint32_t b_flag = vm_fast_read32(m, vm_fast_read32(m, scene + 0x3B8) + 0xC8);
     const bool notify_bp = ((b_flag & 1u) != 0u) || ((f14c & 0x80u) != 0u);
     GuestFrame frame(ctx, 0xA0);
     for (uint32_t p = beg; p != end; p += 4u) {
-        const uint32_t s = fast32(m, p);
-        if (fast32(m, s + 8u) != 0u) continue;
+        const uint32_t s = vm_fast_read32(m, p);
+        if (vm_fast_read32(m, s + 8u) != 0u) continue;
         const uint32_t obj = s - 4u;
         if (obj == 0u) break;
         if (notify_bp) {
-            ctx->gpr[3] = fast32(m, scene + 0x15C);
+            ctx->gpr[3] = vm_fast_read32(m, scene + 0x15C);
             ctx->gpr[4] = obj;
             ctx->gpr[5] = 0;
             ctx->lr = 0x00B49C4Cu;
             run(func_00B41078, ctx);
-            scene = fast32(m, body + 0x144);
+            scene = vm_fast_read32(m, body + 0x144);
         }
         ctx->gpr[3] = scene;
         ctx->gpr[4] = obj;
         ctx->gpr[5] = 0;
         ctx->lr = notify_bp ? 0x00B49C60u : 0x00B49BB0u;
         run(func_00AC6534, ctx);
-        scene = fast32(m, body + 0x144);
+        scene = vm_fast_read32(m, body + 0x144);
     }
     ctx->lr = saved_lr;
 }
@@ -1369,11 +1362,11 @@ void func_00C91AD8(ppu_context* ctx) {
     const uint32_t out_e = (uint32_t)ctx->gpr[6];
     float c[3], e[3];
     if (compute_shape_bounds_fast(m, geom,
-                                  rd_f32_mm(m, pose + 0x0), rd_f32_mm(m, pose + 0x4), rd_f32_mm(m, pose + 0x8),
-                                  rd_f32_mm(m, pose + 0xC), rd_f32_mm(m, pose + 0x10),
-                                  rd_f32_mm(m, pose + 0x14), rd_f32_mm(m, pose + 0x18), c, e)) {
-        wr_f32_mm(m, out_c + 0x0, c[0]); wr_f32_mm(m, out_c + 0x4, c[1]); wr_f32_mm(m, out_c + 0x8, c[2]);
-        wr_f32_mm(m, out_e + 0x0, e[0]); wr_f32_mm(m, out_e + 0x4, e[1]); wr_f32_mm(m, out_e + 0x8, e[2]);
+                                  vm_read_f32_mm(m, pose + 0x0), vm_read_f32_mm(m, pose + 0x4), vm_read_f32_mm(m, pose + 0x8),
+                                  vm_read_f32_mm(m, pose + 0xC), vm_read_f32_mm(m, pose + 0x10),
+                                  vm_read_f32_mm(m, pose + 0x14), vm_read_f32_mm(m, pose + 0x18), c, e)) {
+        vm_write_f32_mm(m, out_c + 0x0, c[0]); vm_write_f32_mm(m, out_c + 0x4, c[1]); vm_write_f32_mm(m, out_c + 0x8, c[2]);
+        vm_write_f32_mm(m, out_e + 0x0, e[0]); vm_write_f32_mm(m, out_e + 0x4, e[1]); vm_write_f32_mm(m, out_e + 0x8, e[2]);
         return;
     }
     func_00C91AD8_lifted(ctx);
@@ -1408,31 +1401,31 @@ void func_00C4BDFC(ppu_context* ctx) {
             const uint32_t body = vm_read32_mm(&m, shape + 0xC);
             float px, py, pz, qx, qy, qz, qw;
             if (body != 0u) {
-                const float bx = rd_f32_mm(m, body + 0x64), by = rd_f32_mm(m, body + 0x68),
-                            bz = rd_f32_mm(m, body + 0x6C), bw = rd_f32_mm(m, body + 0x70);
-                const float lpx = rd_f32_mm(m, shape + 0x1C), lpy = rd_f32_mm(m, shape + 0x20), lpz = rd_f32_mm(m, shape + 0x24);
-                const float lx = rd_f32_mm(m, shape + 0x28), ly = rd_f32_mm(m, shape + 0x2C),
-                            lz = rd_f32_mm(m, shape + 0x30), lw = rd_f32_mm(m, shape + 0x34);
+                const float bx = vm_read_f32_mm(m, body + 0x64), by = vm_read_f32_mm(m, body + 0x68),
+                            bz = vm_read_f32_mm(m, body + 0x6C), bw = vm_read_f32_mm(m, body + 0x70);
+                const float lpx = vm_read_f32_mm(m, shape + 0x1C), lpy = vm_read_f32_mm(m, shape + 0x20), lpz = vm_read_f32_mm(m, shape + 0x24);
+                const float lx = vm_read_f32_mm(m, shape + 0x28), ly = vm_read_f32_mm(m, shape + 0x2C),
+                            lz = vm_read_f32_mm(m, shape + 0x30), lw = vm_read_f32_mm(m, shape + 0x34);
                 float rx, ry, rz;
                 rot_vec_by_quat(bx, by, bz, bw, lpx, lpy, lpz, rx, ry, rz);
-                px = rx + rd_f32_mm(m, body + 0x58);
-                py = ry + rd_f32_mm(m, body + 0x5C);
-                pz = rz + rd_f32_mm(m, body + 0x60);
+                px = rx + vm_read_f32_mm(m, body + 0x58);
+                py = ry + vm_read_f32_mm(m, body + 0x5C);
+                pz = rz + vm_read_f32_mm(m, body + 0x60);
                 quat_mul(bx, by, bz, bw, lx, ly, lz, lw, qx, qy, qz, qw);
             } else {
-                px = rd_f32_mm(m, shape + 0x1C); py = rd_f32_mm(m, shape + 0x20); pz = rd_f32_mm(m, shape + 0x24);
-                qx = rd_f32_mm(m, shape + 0x28); qy = rd_f32_mm(m, shape + 0x2C);
-                qz = rd_f32_mm(m, shape + 0x30); qw = rd_f32_mm(m, shape + 0x34);
+                px = vm_read_f32_mm(m, shape + 0x1C); py = vm_read_f32_mm(m, shape + 0x20); pz = vm_read_f32_mm(m, shape + 0x24);
+                qx = vm_read_f32_mm(m, shape + 0x28); qy = vm_read_f32_mm(m, shape + 0x2C);
+                qz = vm_read_f32_mm(m, shape + 0x30); qw = vm_read_f32_mm(m, shape + 0x34);
             }
             const uint32_t geom = vm_read32_mm(&m, shape + 0x10);
             float c[3], e[3];
             if (compute_shape_bounds_fast(m, geom, px, py, pz, qx, qy, qz, qw, c, e)) {
-                wr_f32_mm(m, entry + 0x1C, c[0]);
-                wr_f32_mm(m, entry + 0x20, c[1]);
-                wr_f32_mm(m, entry + 0x24, c[2]);
-                wr_f32_mm(m, entry + 0x28, e[0] >= 0.0f ? e[0] : 0.0f);
-                wr_f32_mm(m, entry + 0x2C, e[1] >= 0.0f ? e[1] : 0.0f);
-                wr_f32_mm(m, entry + 0x30, e[2] >= 0.0f ? e[2] : 0.0f);
+                vm_write_f32_mm(m, entry + 0x1C, c[0]);
+                vm_write_f32_mm(m, entry + 0x20, c[1]);
+                vm_write_f32_mm(m, entry + 0x24, c[2]);
+                vm_write_f32_mm(m, entry + 0x28, e[0] >= 0.0f ? e[0] : 0.0f);
+                vm_write_f32_mm(m, entry + 0x2C, e[1] >= 0.0f ? e[1] : 0.0f);
+                vm_write_f32_mm(m, entry + 0x30, e[2] >= 0.0f ? e[2] : 0.0f);
             } else {
                 if (!framed) {
                     const uint64_t sp = ctx->gpr[1];
@@ -1441,18 +1434,18 @@ void func_00C4BDFC(ppu_context* ctx) {
                     pose_ea = (uint32_t)ctx->gpr[1] + 0x70u;
                     framed = true;
                 }
-                wr_f32(pose_ea + 0x0, px); wr_f32(pose_ea + 0x4, py); wr_f32(pose_ea + 0x8, pz);
-                wr_f32(pose_ea + 0xC, qx); wr_f32(pose_ea + 0x10, qy); wr_f32(pose_ea + 0x14, qz); wr_f32(pose_ea + 0x18, qw);
+                vm_write_f32(pose_ea + 0x0, px); vm_write_f32(pose_ea + 0x4, py); vm_write_f32(pose_ea + 0x8, pz);
+                vm_write_f32(pose_ea + 0xC, qx); vm_write_f32(pose_ea + 0x10, qy); vm_write_f32(pose_ea + 0x14, qz); vm_write_f32(pose_ea + 0x18, qw);
                 ctx->gpr[3] = geom;
                 ctx->gpr[4] = pose_ea;
                 ctx->gpr[5] = entry + 0x1Cu;
                 ctx->gpr[6] = entry + 0x28u;
                 ctx->lr = 0x00C4C0ACu;
                 run(func_00C91AD8_lifted, ctx);
-                const float ex = rd_f32(entry + 0x28), ey = rd_f32(entry + 0x2C), ez = rd_f32(entry + 0x30);
-                wr_f32(entry + 0x28, ex >= 0.0f ? ex : 0.0f);
-                wr_f32(entry + 0x2C, ey >= 0.0f ? ey : 0.0f);
-                wr_f32(entry + 0x30, ez >= 0.0f ? ez : 0.0f);
+                const float ex = vm_read_f32(entry + 0x28), ey = vm_read_f32(entry + 0x2C), ez = vm_read_f32(entry + 0x30);
+                vm_write_f32(entry + 0x28, ex >= 0.0f ? ex : 0.0f);
+                vm_write_f32(entry + 0x2C, ey >= 0.0f ? ey : 0.0f);
+                vm_write_f32(entry + 0x30, ez >= 0.0f ? ez : 0.0f);
             }
         }
     }
@@ -1466,19 +1459,19 @@ void func_005C5010(ppu_context* ctx) {
     const uint32_t self = (uint32_t)ctx->gpr[3];
     const uint32_t l2w  = (uint32_t)ctx->gpr[4];
     for (uint32_t i = 0; i < 16u; ++i) {
-        if ((fast32(m, l2w + i * 4u) & 0x7F800000u) == 0x7F800000u) return;
+        if ((vm_fast_read32(m, l2w + i * 4u) & 0x7F800000u) == 0x7F800000u) return;
     }
-    if (fast32(m, self + 0x378u) == 0u) {
-        if (fast32(m, self + 0x230u) == 0u) return;
-        const uint32_t pai = fast32(m, self + 0x234u);
-        if (pai == 0u || fast32(m, self + 0x1E4u) == 0u) return;
-        const int32_t n = (int32_t)fast32(m, pai + 0x48u);
+    if (vm_fast_read32(m, self + 0x378u) == 0u) {
+        if (vm_fast_read32(m, self + 0x230u) == 0u) return;
+        const uint32_t pai = vm_fast_read32(m, self + 0x234u);
+        if (pai == 0u || vm_fast_read32(m, self + 0x1E4u) == 0u) return;
+        const int32_t n = (int32_t)vm_fast_read32(m, pai + 0x48u);
         if (n <= 0) return;
-        const uint32_t bodies = fast32(m, pai + 0x44u);
+        const uint32_t bodies = vm_fast_read32(m, pai + 0x44u);
         bool any = false;
         for (int32_t i = 0; i < n; ++i) {
-            const uint32_t inst = fast32(m, bodies + (uint32_t)i * 4u);
-            if (fast32(m, inst + 0x60u) != 0u) { any = true; break; }
+            const uint32_t inst = vm_fast_read32(m, bodies + (uint32_t)i * 4u);
+            if (vm_fast_read32(m, inst + 0x60u) != 0u) { any = true; break; }
         }
         if (!any) return;
     }

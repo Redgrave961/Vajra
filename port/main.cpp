@@ -45,7 +45,6 @@
 
 extern "C" {
 uint8_t* vm_base = nullptr;
-extern uint32_t ppu_vm_size;
 extern const char* ppu_vfs_root;
 extern constinit thread_local uint32_t g_last_hle_nid;
 extern constinit thread_local const char* g_last_hle_name;
@@ -671,7 +670,6 @@ int main(int argc, char** argv)
 
     precise_timers();
     vm_base = reserve_guest_memory();
-    ppu_vm_size = 0;
     if (!vm_base) {
         std::printf("guest memory reservation failed\n");
         return 1;

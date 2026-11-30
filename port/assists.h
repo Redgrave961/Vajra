@@ -50,7 +50,7 @@ static inline uint32_t assists_pre(uint32_t self, uint32_t function, uint32_t lo
     }
 }
 
-static inline void assists_post(uint32_t token, uint32_t self, uint32_t function, uint32_t locals, uint32_t result)
+static inline void assists_post(uint32_t token, uint32_t self, uint32_t result)
 {
     if (__builtin_expect((token & ASSIST_ACT_POST) != 0, 0))
         assists_post_slow(token, self, result);

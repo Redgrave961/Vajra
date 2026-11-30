@@ -19,13 +19,6 @@ bool pending(uint64_t target, uint64_t done)
     return (int64_t)target > (int64_t)done || (wrap && (int64_t)target < (int64_t)done);
 }
 
-void call(ppu_context* ctx, uint64_t sp, uint32_t lr, void (*fn)(ppu_context*))
-{
-    ctx->gpr[1] = sp;
-    ctx->lr = lr;
-    run(fn, ctx);
-}
-
 }
 
 void func_00874EF0(ppu_context* ctx)

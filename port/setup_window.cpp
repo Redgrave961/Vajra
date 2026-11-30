@@ -23,6 +23,7 @@ constexpr float k_w = 940, k_h = 690, k_pad = 40;
 constexpr float k_hero_h = 186;
 constexpr float k_panel_y = 202, k_row_h = 74;
 constexpr float k_pi = 3.14159265359f;
+constexpr float k_scroll_step = 66.f;
 
 struct rgba {
     uint8_t r, g, b, a = 255;
@@ -54,7 +55,30 @@ constexpr rgba c_disabled{ 24, 18, 19, 215 };
 
 constexpr rgba c_ok{ 98, 214, 122 }, c_warn{ 246, 188, 76 }, c_bad{ 242, 96, 82 }, c_missing{ 138, 122, 114 };
 
-enum action { a_add_files, a_add_folder, a_update_download, a_dlc_details, a_dlc_clear, a_download, a_play };
+enum action { a_add_files, a_add_folder, a_update_download, a_dlc_details, a_dlc_clear, a_download, a_details_close, a_play };
+
+int state_index(item_state st)
+{
+    return st == item_state::ok ? 0 : st == item_state::warn ? 1 : st == item_state::bad ? 2 : 3;
+}
+
+rgba state_color(item_state st)
+{
+    return st == item_state::bad ? c_bad : st == item_state::warn ? c_warn : st == item_state::ok ? c_sub : c_dim;
+}
+
+struct detail_entry {
+    const report_line* line;
+    std::vector<std::string> detail;
+    float y, h;
+    bool caption;
+};
+
+struct details_layout {
+    std::vector<detail_entry> entries;
+    float content = 0.f;
+    SDL_FRect panel{}, list{};
+};
 
 struct face {
     SDL_Texture* tex = nullptr;
@@ -498,8 +522,9 @@ private:
         const item_status* items[] = { &check.game, &check.update, &check.dlc, &check.licences, &check.firmware };
         for (int i = 0; i < 5; i++) draw_row(i, names[i], hints[i], *items[i], dt);
 
-        for (size_t i = 0; i < buttons.size(); i++) draw_button(buttons[i], kbd_nav && (int)i == focus, dt, t);
-        draw_report(dt);
+        for (size_t i = 0; i < buttons.size(); i++)
+            if (buttons[i].id != a_details_close) draw_button(buttons[i], kbd_nav && (int)i == focus, dt, t);
+        draw_details(dt, t);
 
         const float drop_target = dragging ? 1.f : 0.f;
         drop_alpha += (drop_target - drop_alpha) * std::min(1.f, dt * 14.f);
@@ -683,15 +708,48 @@ private:
             add_row_btns(1, { { check.update.state == item_state::ok ? "Redownload" : "Download", a_update_download,
                                 check.update.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
         if (!report.empty() && !paths.dlcs.empty())
-            add_row_btns(2, { { report_pinned ? "Hide" : "Details", a_dlc_details, btn_style::secondary }, { "Clear", a_dlc_clear, btn_style::secondary } });
-        else if (!report.empty()) add_row_btns(2, { { report_pinned ? "Hide" : "Details", a_dlc_details, btn_style::secondary } });
+            add_row_btns(2, { { "Details", a_dlc_details, btn_style::secondary }, { "Clear", a_dlc_clear, btn_style::secondary } });
+        else if (!report.empty()) add_row_btns(2, { { "Details", a_dlc_details, btn_style::secondary } });
         else if (!paths.dlcs.empty()) add_row_btns(2, { { "Clear", a_dlc_clear, btn_style::secondary } });
         add_row_btns(4, { { check.firmware.state == item_state::ok ? "Reinstall" : "Download", a_download,
                             check.firmware.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
 
         const bool ready = check.ready() && !busy;
         buttons.push_back({ { k_pad, k_h - 78.f, k_w - 2 * k_pad, 54.f }, play_label(checking_files), a_play, ready, btn_style::play });
+        details_open = details_open && !report.empty();
+        if (details_open || details_alpha > 0.01f) layout_details();
+        if (details_open) {
+            for (button& b : buttons) b.enabled = false;
+            const float w = std::max(96.f, measure(btn_font, "Close") + 32.f);
+            buttons.push_back({ { details.panel.x + details.panel.w - 24.f - w, details.panel.y + 22.f, w, 38.f }, "Close", a_details_close, true, btn_style::secondary });
+            focus = (int)buttons.size() - 1;
+        }
         focus = std::clamp(focus, 0, (int)buttons.size() - 1);
+    }
+
+    static constexpr float k_details_head = 104.f, k_details_foot = 14.f, k_details_max_h = k_h - 72.f;
+    static constexpr float k_line_h = 22.f, k_title_h = 28.f, k_source_h = 22.f, k_entry_gap = 14.f, k_caption_h = 34.f;
+    static constexpr float k_details_w = k_w - 2 * k_pad - 24.f, k_details_text_x = 60.f;
+    static constexpr float k_details_text_w = k_details_w - 16.f - k_details_text_x - 28.f;
+
+    void layout_details()
+    {
+        details.entries.clear();
+        const size_t first_note = report.size() - std::min(report.size(), notes.size());
+        float y = 4.f;
+        for (size_t i = 0; i < report.size(); i++) {
+            const report_line& l = report[i];
+            const bool caption = i == first_note && first_note > 0;
+            if (caption) y += k_caption_h;
+            detail_entry e{ &l, l.detail.empty() ? std::vector<std::string>{} : wrap(body, l.detail, k_details_text_w), y, 0.f, caption };
+            e.h = k_entry_gap + k_title_h + (l.source.empty() ? 0.f : k_source_h) + k_line_h * (float)e.detail.size() + k_entry_gap;
+            y += e.h;
+            details.entries.push_back(std::move(e));
+        }
+        details.content = y + 4.f;
+        const float h = std::min(k_details_max_h, k_details_head + details.content + k_details_foot);
+        details.panel = { (k_w - k_details_w) * 0.5f, std::round((k_h - h) * 0.5f), k_details_w, h };
+        details.list = { details.panel.x + 8.f, details.panel.y + k_details_head, details.panel.w - 16.f, h - k_details_head - k_details_foot };
     }
 
     std::string play_label(bool checking_files) const
@@ -711,7 +769,7 @@ private:
     void draw_row(int i, const char* name, const char* hint, const item_status& st, float dt)
     {
         const SDL_FRect r = row_rect(i);
-        const bool over = hit(r, mouse_x, mouse_y);
+        const bool over = !details_open && hit(r, mouse_x, mouse_y);
         row_hover[i] += ((over ? 1.f : 0.f) - row_hover[i]) * std::min(1.f, dt * 16.f);
         if (row_hover[i] > 0.01f)
             aa_rect({ r.x + 2, r.y + 4, r.w - 4, r.h - 8 }, 10.f, { c_row_hover.r, c_row_hover.g, c_row_hover.b, (uint8_t)(c_row_hover.a * row_hover[i]) });
@@ -719,8 +777,7 @@ private:
         if (i > 0)
             grad_rect({ r.x + 16.f, r.y, r.w - 32.f, 1.f }, c_divider, c_divider);
 
-        const int idx = st.state == item_state::ok ? 0 : st.state == item_state::warn ? 1 : st.state == item_state::bad ? 2 : 3;
-        if (SDL_Texture* itex = status_tex[idx]) {
+        if (SDL_Texture* itex = status_tex[state_index(st.state)]) {
             const float isz = 40.f * s;
             const SDL_FRect dst{ (r.x + 32.f) * s - isz * 0.5f, (r.y + r.h * 0.5f) * s - isz * 0.5f, isz, isz };
             SDL_RenderTexture(renderer, itex, nullptr, &dst);
@@ -748,28 +805,70 @@ private:
         const bool failed = i == job.row.load() && job.phase == 3;
         const bool has_notice = i == 2 && !notice.empty();
         const std::string detail = failed ? job_error : has_notice ? notice : (st.state == item_state::missing ? std::string(hint) : st.text);
-        const rgba c = failed || has_notice || st.state == item_state::bad ? c_bad : st.state == item_state::warn ? c_warn : st.state == item_state::ok ? c_sub : c_dim;
+        const rgba c = failed || has_notice ? c_bad : state_color(st.state);
         text(body, fit(body, detail, width), r.x + 64.f, r.y + 41.f, c);
     }
 
-    void draw_report(float dt)
+    void draw_details(float dt, float t)
     {
-        const bool over = report_pinned || hit(row_rect(2), mouse_x, mouse_y) || hit(row_rect(3), mouse_x, mouse_y);
-        report_alpha += ((over && !report.empty() ? 1.f : 0.f) - report_alpha) * std::min(1.f, dt * 14.f);
-        if (report_alpha < 0.01f || report.empty()) return;
-        constexpr float line_h = 22.f, pad = 14.f;
-        const float w = k_w - 2 * k_pad - 40.f;
-        std::vector<std::pair<std::string, bool>> lines;
-        for (const report_line& l : report)
-            for (std::string& t : wrap(body, l.text, w - 2 * pad)) lines.emplace_back(std::move(t), l.problem);
-        const float h = pad * 2 + line_h * (float)lines.size();
-        const SDL_FRect r{ k_pad + 20.f, std::max(8.f, row_rect(2).y - h - 6.f), w, h };
-        const auto fade = [&](rgba c) { return rgba{ c.r, c.g, c.b, (uint8_t)(c.a * report_alpha) }; };
-        aa_shadow(r, 10.f, 12.f, fade({ 0, 0, 0, 170 }));
-        aa_rect(r, 12.f, fade({ 18, 12, 13, 246 }));
-        aa_border(r, 12.f, fade(c_panel_border));
-        for (size_t i = 0; i < lines.size(); i++)
-            text(body, lines[i].first, r.x + pad, r.y + pad + line_h * (float)i, fade(lines[i].second ? c_bad : c_sub));
+        details_alpha += ((details_open ? 1.f : 0.f) - details_alpha) * std::min(1.f, dt * 14.f);
+        if (details_alpha < 0.01f) return;
+        const auto fade = [&](rgba c) { return rgba{ c.r, c.g, c.b, (uint8_t)(c.a * details_alpha) }; };
+        grad_rect({ 0, 0, k_w, k_h }, fade({ 6, 4, 5, 190 }), fade({ 18, 6, 7, 214 }));
+
+        const SDL_FRect r = details.panel;
+        const float rise = (1.f - details_alpha) * 14.f;
+        const SDL_FRect pr{ r.x, r.y + rise, r.w, r.h };
+        aa_shadow({ pr.x, pr.y + 6.f, pr.w, pr.h }, 18.f, 16.f, fade({ 0, 0, 0, 200 }));
+        aa_shadow(pr, 12.f, 16.f, fade({ 176, 44, 22, 48 }));
+        aa_rect(pr, 16.f, fade({ 17, 12, 13, 252 }));
+        aa_border(pr, 16.f, fade(c_panel_border));
+
+        text_shadow(heading, "DLC and licences", pr.x + 28.f, pr.y + 26.f, fade(c_gold_bright));
+        text(body, fit(body, check.dlc.text, pr.w - 56.f), pr.x + 28.f, pr.y + 62.f, fade(state_color(check.licences.state == item_state::warn ? item_state::warn : check.dlc.state)));
+        grad_rect({ pr.x + 20.f, pr.y + 96.f, pr.w - 40.f, 1.f }, fade(c_divider), fade(c_divider));
+
+        const SDL_FRect area = details.list;
+        const float text_x = area.x + k_details_text_x;
+        const float max_scroll = std::max(0.f, details.content - area.h);
+        details_scroll = std::clamp(details_scroll, 0.f, max_scroll);
+
+        const SDL_Rect clip{ (int)std::floor(area.x * s), (int)std::floor((area.y + rise) * s), (int)std::ceil(area.w * s), (int)std::ceil(area.h * s) };
+        SDL_SetRenderClipRect(renderer, &clip);
+        for (const detail_entry& e : details.entries) {
+            const float top = area.y + rise + e.y - details_scroll;
+            if (top + e.h < area.y + rise || top - k_caption_h > area.y + rise + area.h) continue;
+            if (e.caption) text(body, "Last added files", area.x + 20.f, top - k_caption_h + 10.f, fade(c_dim));
+            else if (e.y > 4.f) grad_rect({ area.x + 20.f, top, area.w - 48.f, 1.f }, fade(c_divider), fade(c_divider));
+            const item_state st = e.line->state;
+            if (SDL_Texture* itex = status_tex[state_index(st)]) {
+                const float isz = 30.f * s;
+                const SDL_FRect dst{ (area.x + 32.f) * s - isz * 0.5f, (top + k_entry_gap + k_title_h * 0.5f) * s - isz * 0.5f, isz, isz };
+                SDL_SetTextureAlphaMod(itex, (uint8_t)(255.f * details_alpha));
+                SDL_RenderTexture(renderer, itex, nullptr, &dst);
+                SDL_SetTextureAlphaMod(itex, 255);
+            }
+            float y = top + k_entry_gap;
+            text(heading, fit(heading, e.line->title, k_details_text_w), text_x, y + 2.f, fade(c_text));
+            y += k_title_h;
+            if (!e.line->source.empty()) {
+                text(body, fit(body, e.line->source, k_details_text_w), text_x, y + 2.f, fade(c_dim));
+                y += k_source_h;
+            }
+            for (size_t k = 0; k < e.detail.size(); k++)
+                text(body, e.detail[k], text_x, y + 4.f + k_line_h * (float)k, fade(state_color(st)));
+        }
+        SDL_SetRenderClipRect(renderer, nullptr);
+
+        if (max_scroll > 0.f) {
+            const float track_h = area.h - 8.f, thumb_h = std::max(36.f, track_h * area.h / (area.h + max_scroll));
+            const float thumb_y = area.y + rise + 4.f + (track_h - thumb_h) * (details_scroll / max_scroll);
+            aa_rect({ area.x + area.w - 12.f, area.y + rise + 4.f, 5.f, track_h }, 2.5f, fade({ 60, 34, 30, 150 }));
+            aa_rect({ area.x + area.w - 12.f, thumb_y, 5.f, thumb_h }, 2.5f, fade({ 222, 150, 84, 210 }));
+        }
+
+        for (size_t i = 0; i < buttons.size(); i++)
+            if (buttons[i].id == a_details_close) draw_button(buttons[i], kbd_nav && (int)i == focus, dt, t);
     }
 
     void draw_button(const button& b, bool focused, float dt, float t)
@@ -876,9 +975,16 @@ private:
             pressed = e.button.button == SDL_BUTTON_LEFT;
             kbd_nav = false;
             break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (details_open) details_scroll -= e.wheel.y * k_scroll_step;
+            break;
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             if (!pressed || e.button.button != SDL_BUTTON_LEFT) break;
             pressed = false;
+            if (details_open && !hit(details.panel, e.button.x / s, e.button.y / s)) {
+                details_open = false;
+                break;
+            }
             for (size_t i = 0; i < buttons.size(); i++)
                 if (buttons[i].enabled && hit(buttons[i].r, e.button.x / s, e.button.y / s)) {
                     focus = (int)i;
@@ -899,6 +1005,19 @@ private:
             break;
         }
         case SDL_EVENT_KEY_DOWN:
+            if (details_open) {
+                kbd_nav = true;
+                const float page = details.list.h - k_scroll_step;
+                if (e.key.key == SDLK_ESCAPE) details_open = false;
+                else if (e.key.key == SDLK_UP) details_scroll -= k_scroll_step;
+                else if (e.key.key == SDLK_DOWN) details_scroll += k_scroll_step;
+                else if (e.key.key == SDLK_PAGEUP) details_scroll -= page;
+                else if (e.key.key == SDLK_PAGEDOWN) details_scroll += page;
+                else if (e.key.key == SDLK_HOME) details_scroll = 0.f;
+                else if (e.key.key == SDLK_END) details_scroll = 1e9f;
+                else if (e.key.key == SDLK_RETURN || e.key.key == SDLK_SPACE || e.key.key == SDLK_KP_ENTER) press_focus();
+                break;
+            }
             if (e.key.key == SDLK_ESCAPE) return false;
             kbd_nav = true;
             if (e.key.key == SDLK_UP || e.key.key == SDLK_LEFT || (e.key.key == SDLK_TAB && (e.key.mod & SDL_KMOD_SHIFT))) move(-1);
@@ -919,6 +1038,12 @@ private:
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             kbd_nav = true;
+            if (details_open) {
+                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) details_open = false;
+                else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) details_scroll -= k_scroll_step;
+                else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) details_scroll += k_scroll_step;
+                break;
+            }
             if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT) move(-1);
             else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) move(1);
             else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) press_focus();
@@ -963,7 +1088,11 @@ private:
         case a_add_files: SDL_ShowOpenFileDialog(on_pick, new pick_req{ picks }, window, f_game, 2, nullptr, true); break;
         case a_add_folder: SDL_ShowOpenFolderDialog(on_pick, new pick_req{ picks }, window, nullptr, false); break;
         case a_update_download: start_update_job(); break;
-        case a_dlc_details: report_pinned = !report_pinned; break;
+        case a_dlc_details:
+            details_open = true;
+            details_scroll = 0.f;
+            break;
+        case a_details_close: details_open = false; break;
         case a_dlc_clear:
             paths.dlcs.clear();
             notes.clear();
@@ -1008,8 +1137,8 @@ private:
     void refresh_report()
     {
         report = dlc_report(check, notes);
-        const auto last = std::find_if(notes.rbegin(), notes.rend(), [](const report_line& l) { return l.problem; });
-        notice = last == notes.rend() ? std::string() : last->text;
+        const auto last = std::find_if(notes.rbegin(), notes.rend(), [](const report_line& l) { return l.problem(); });
+        notice = last == notes.rend() ? std::string() : last->text();
     }
 
     void start_update_job()
@@ -1112,8 +1241,9 @@ private:
     bool recheck_wanted = false;
     bool auto_update = false;
     bool auto_firmware = false;
-    float report_alpha = 0.f;
-    bool report_pinned = false;
+    float details_alpha = 0.f, details_scroll = 0.f;
+    bool details_open = false;
+    details_layout details;
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Cursor* cur_default = nullptr;
@@ -1135,7 +1265,7 @@ private:
     float drop_alpha = 0.f;
     int focus = 0;
     std::vector<button> buttons;
-    std::array<btn_anim, 8> anims{};
+    std::array<btn_anim, a_play + 1> anims{};
     float row_hover[5]{};
     std::string job_error;
     std::shared_ptr<pick_state> picks = std::make_shared<pick_state>();

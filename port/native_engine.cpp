@@ -12,13 +12,6 @@ constexpr uint32_t k_copy_flags = 0x019EEC98;
 constexpr uint32_t k_box_mask = 0x01AA3810;
 constexpr uint32_t k_sign_mask = 0x00106CE0;
 
-void call(ppu_context* ctx, uint64_t sp, uint64_t lr, void (*fn)(ppu_context*))
-{
-    ctx->gpr[1] = sp;
-    ctx->lr = lr;
-    run(fn, ctx);
-}
-
 void frame(const ppu_mm& m, uint64_t sp, uint32_t size, uint64_t lr)
 {
     vm_write64_mm(&m, sp - size, sp);

@@ -645,7 +645,6 @@ struct SingleLineSearch : OctreeBase {
         call(0x004465BC, guest_icall);
         if ((int32_t)ctx->gpr[3] == 0) return false;
 
-        ensure_frame();
         const uint32_t hit_ea = call_sp + 0xC0;
         init_check_result(hit_ea, 0u);
         ctx->gpr[3] = prim;

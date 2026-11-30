@@ -97,16 +97,6 @@ double tick_scale()
 
 namespace {
 
-float read_f32(uint32_t ea)
-{
-    return from_bits(vm_read32(ea));
-}
-
-void write_f32(uint32_t ea, float v)
-{
-    vm_write32(ea, to_bits(v));
-}
-
 uint32_t script(uint32_t stack)
 {
     return vm_read32(vm_read32(stack + 0x10) + 0x4C);
@@ -365,7 +355,7 @@ void compound(void (*body)(ppu_context*), ppu_context* ctx, const Shape& shape)
     double press = 0;
     if (site->mode == Mode::Press || site->mode == Mode::Ramp) {
         probe(ctx, stack, script(stack) + site->extra, scratch);
-        press = shape.integer ? (double)(int32_t)vm_read32(scratch) : read_f32(scratch);
+        press = shape.integer ? (double)(int32_t)vm_read32(scratch) : vm_read_f32(scratch);
     }
     const uint64_t key = (uint64_t)vm_read32(stack + 0x14) << 32 | (uint32_t)(site - k_sites) << 2;
     const uint32_t new_at = shape.returns_new ? (uint32_t)result : lvalue;
@@ -406,21 +396,21 @@ void homing(ppu_context* ctx, uint32_t stack, const Site* site, uint32_t directi
     probe(ctx, stack, script(stack) + site->extra, scratch);
     float x[3], d[3], y[3];
     for (int i = 0; i < 3; ++i) {
-        x[i] = y[i] = read_f32(scratch + 4 * i);
-        d[i] = read_f32(direction + 4 * i);
+        x[i] = y[i] = vm_read_f32(scratch + 4 * i);
+        d[i] = vm_read_f32(direction + 4 * i);
     }
     const double whole = std::floor(k);
     for (double n = 0; n < whole; ++n)
         advance(y, d, c);
     advance(y, d, (float)(c * (k - whole)));
     for (int i = 0; i < 3; ++i)
-        write_f32(result + 4 * i, y[i] - x[i]);
+        vm_write_f32(result + 4 * i, y[i] - x[i]);
 }
 
 float approach(ppu_context* ctx, uint32_t stack, const Site* site, float step, double k, uint32_t scratch)
 {
     probe(ctx, stack, script(stack) + site->extra, scratch);
-    const double distance = std::hypot(read_f32(scratch), read_f32(scratch + 4)), c = step / distance;
+    const double distance = std::hypot(vm_read_f32(scratch), vm_read_f32(scratch + 4)), c = step / distance;
     return c > 0 && c < 1 ? (float)(distance * (1 - std::pow(1 - c, k))) : step;
 }
 
@@ -449,10 +439,10 @@ void lerp_op(void (*body)(ppu_context*), ppu_context* ctx, const char* signature
     vm_write32(stack + 0x18, vm_read32(stack + 0x18) + 1);
     const double k = tick_scale();
     if (site->mode == Mode::Homing && k > 1)
-        return homing(ctx, stack, site, values, read_f32(alpha), k, (uint32_t)result, stream);
-    const float original = read_f32(alpha);
+        return homing(ctx, stack, site, values, vm_read_f32(alpha), k, (uint32_t)result, stream);
+    const float original = vm_read_f32(alpha);
     const float corrected = site->mode == Mode::Approach ? approach(ctx, stack, site, original, k, stream) : corrected_alpha(site->mode, original, k);
-    write_f32(alpha, corrected);
+    vm_write_f32(alpha, corrected);
     uint32_t out = stream;
     at = values;
     for (const char* p = signature; *p; at += param_size(*p++)) {
@@ -494,13 +484,13 @@ void velocity_decay(void (*body)(ppu_context*), ppu_context* ctx, uint32_t facto
         return run(body, ctx);
     float before[3];
     for (int i = 0; i < 3; ++i)
-        before[i] = read_f32(pawn + 0x134 + 4 * i);
+        before[i] = vm_read_f32(pawn + 0x134 + 4 * i);
     run(body, ctx);
-    const double factor = read_f32(factor_at), scaled = std::pow(factor, tick_scale());
+    const double factor = vm_read_f32(factor_at), scaled = std::pow(factor, tick_scale());
     for (int i = 0; i < 3; ++i) {
         const uint32_t at = pawn + 0x134 + 4 * i;
         if (vm_read32(at) == to_bits((float)(before[i] * factor)))
-            write_f32(at, (float)(before[i] * scaled));
+            vm_write_f32(at, (float)(before[i] * scaled));
     }
 }
 
@@ -529,7 +519,7 @@ void aim(ppu_context* ctx, uint32_t stack, uint32_t extra)
     const uint32_t scratch = frame.base + 0x70;
     const uint32_t stick = probe(ctx, stack, script(stack) + (extra >> 16), scratch);
     probe(ctx, stack, script(stack) + (extra & 0xFFFF), scratch);
-    const double dt = read_f32(scratch);
+    const double dt = vm_read_f32(scratch);
     ctx->gpr[3] = self;
     ctx->gpr[4] = stack;
     ctx->gpr[5] = result;
@@ -540,20 +530,20 @@ void aim(ppu_context* ctx, uint32_t stack, uint32_t extra)
     take_mouse(&dx, &dy);
     pc_options_mouse_scale(&yaw, &pitch);
     const double k = k_aim_stick_per_unit / dt;
-    write_f32(stick, (float)(read_f32(stick) - dy * pitch * k));
-    write_f32(stick + 4, (float)(read_f32(stick + 4) + dx * yaw * k));
+    vm_write_f32(stick, (float)(vm_read_f32(stick) - dy * pitch * k));
+    vm_write_f32(stick + 4, (float)(vm_read_f32(stick + 4) + dx * yaw * k));
 }
 
 void mash_meter(void (*body)(ppu_context*), ppu_context* ctx, uint32_t drain_field, uint32_t press_field)
 {
     const uint32_t self = (uint32_t)ctx->gpr[3];
-    const float drain = read_f32(self + drain_field), press = read_f32(self + press_field);
+    const float drain = vm_read_f32(self + drain_field), press = vm_read_f32(self + press_field);
     const double k = tick_scale();
-    write_f32(self + drain_field, (float)(drain * k));
-    write_f32(self + press_field, (float)(press + drain * (1.0 - k)));
+    vm_write_f32(self + drain_field, (float)(drain * k));
+    vm_write_f32(self + press_field, (float)(press + drain * (1.0 - k)));
     run(body, ctx);
-    write_f32(self + drain_field, drain);
-    write_f32(self + press_field, press);
+    vm_write_f32(self + drain_field, drain);
+    vm_write_f32(self + press_field, press);
 }
 
 struct Timer {
@@ -571,8 +561,8 @@ double timer_rate(uint32_t actor, uint64_t name, uint32_t object, double rate)
     float armed_rate = 0, count = 0;
     for (uint32_t at = vm_read32(actor + k_timers), end = at + vm_read32(actor + k_timers + 4) * k_timer_size; at != end; at += k_timer_size)
         if (vm_read64(at + 4) == name && vm_read32(at + 0x18) == object) {
-            armed_rate = read_f32(at + 0xC);
-            count = read_f32(at + 0x10);
+            armed_rate = vm_read_f32(at + 0xC);
+            count = vm_read_f32(at + 0x10);
         }
     const double now = read_f64(k_current_time);
     const bool fired = armed_rate > 0 && count > armed_rate;
@@ -732,7 +722,7 @@ void func_00062E98(ppu_context* ctx)
     ctx->gpr[3] = out;
     ctx->gpr[4] = a;
     ctx->gpr[5] = b;
-    ctx->fpr[1] = corrected_alpha(site->mode, read_f32(alpha), tick_scale());
+    ctx->fpr[1] = corrected_alpha(site->mode, vm_read_f32(alpha), tick_scale());
     run(vm_read32(shortest) ? func_00086450 : func_000865C8, ctx);
     for (uint32_t i = 0; i < 16; i += 4)
         vm_write32(result + i, vm_read32(out + i));
@@ -752,7 +742,7 @@ void func_00058AE0(ppu_context* ctx)
     step(ctx, stack, a);
     step(ctx, stack, b);
     vm_write32(stack + 0x18, vm_read32(stack + 0x18) + 1);
-    write_f32(result, read_f32(a) / window_frame_time(owner, vm_read32(owner + site->extra + 4), read_f32(b)));
+    vm_write_f32(result, vm_read_f32(a) / window_frame_time(owner, vm_read32(owner + site->extra + 4), vm_read_f32(b)));
 }
 
 void func_014F1F64(ppu_context* ctx)
@@ -818,7 +808,7 @@ void func_00934904(ppu_context* ctx)
 {
     const uint32_t rate = (uint32_t)ctx->gpr[3] + 0xB28;
     const uint32_t original = vm_read32(rate);
-    write_f32(rate, corrected_alpha(Mode::Lerp, from_bits(original), tick_scale()));
+    vm_write_f32(rate, corrected_alpha(Mode::Lerp, from_bits(original), tick_scale()));
     run(func_00934904_lifted, ctx);
     vm_write32(rate, original);
 }

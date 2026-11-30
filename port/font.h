@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../ps3recomp/third_party/stb/stb_truetype.h"
-
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "../ps3recomp/third_party/stb/stb_truetype.h"
 
 enum class font_weight { regular, semibold, bold, black };
 

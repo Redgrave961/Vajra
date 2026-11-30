@@ -356,27 +356,36 @@ update_probe probe_update_pkg(const std::filesystem::path& exe, const std::files
     return u;
 }
 
-std::string describe(const dlc_status& d)
+report_line describe(const dlc_status& d)
 {
-    const std::string head = d.name + (d.region.empty() ? std::string() : " (" + d.region + ")") + k_dash;
+    const std::string pkg = name_of(d.file);
+    report_line l{ d.name + (d.region.empty() ? std::string() : " (" + d.region + ")"), {}, item_state::bad, d.name == pkg ? std::string() : pkg };
+    const std::string folder = utf8_from_path(d.file.parent_path());
     switch (d.state) {
     case dlc_state::ok:
-        return head + "OK" + k_dash + (!d.needs_rap ? std::string("free, no licence needed") : d.rap.empty() ? std::string("unlocked") : "unlocked by " + utf8_from_path(d.rap));
+        l.state = item_state::ok;
+        l.detail = !d.needs_rap ? std::string("Free, no licence needed") : d.rap.empty() ? std::string("Unlocked") : "Unlocked by licence " + name_of(d.rap);
+        break;
     case dlc_state::missing_rap:
-        if (!d.rap.empty())
-            return head + "WILL NOT WORK: " + name_of(d.rap) + " is the licence for the other region's copy" + k_dash + "put the " +
-                   region_of(pkg_title_id(d.content_id.c_str())) + " .rap in " + utf8_from_path(d.file.parent_path());
-        return head + "WILL NOT WORK: its .rap licence is missing" + k_dash + "put its .rap in " + utf8_from_path(d.file.parent_path());
+        l.detail = d.rap.empty() ? "Will not work: its .rap licence is missing" + std::string(k_dash) + "put its .rap in " + folder
+                                 : "Will not work: " + name_of(d.rap) + " is the licence for the other region's copy" + k_dash + "put the " +
+                                       region_of(pkg_title_id(d.content_id.c_str())) + " .rap in " + folder;
+        break;
     case dlc_state::wrong_rap:
-        return head + "WILL NOT WORK: wrong licence" + k_dash + utf8_from_path(d.rap) + " does not unlock it";
+        l.detail = "Will not work: " + utf8_from_path(d.rap) + " does not unlock it";
+        break;
     case dlc_state::wrong_game:
-        return head + "WRONG GAME" + k_dash + d.detail;
+        l.detail = "Wrong game: " + d.detail;
+        break;
     case dlc_state::unreadable:
-        return head + "UNREADABLE" + k_dash + "not a PS3 package, or damaged";
+        l.detail = "Unreadable: not a PS3 package, or damaged";
+        break;
     case dlc_state::duplicate:
-        return head + "DUPLICATE" + k_dash + d.detail;
+        l.state = item_state::warn;
+        l.detail = "Duplicate: " + d.detail;
+        break;
     }
-    return head;
+    return l;
 }
 
 dlc_status rejected_pkg(const std::filesystem::path& file, const char cid[37], bool readable)
@@ -401,7 +410,9 @@ struct add_context {
     size_t skipped = 0;
 };
 
-void note(add_context& a, std::string text, bool problem) { a.res.notes.push_back({ std::move(text), problem }); }
+void note(add_context& a, report_line line) { a.res.notes.push_back(std::move(line)); }
+
+std::string ignored(const std::string& why) { return why + k_dash + "ignored"; }
 
 const std::string& game_title(add_context& a)
 {
@@ -415,7 +426,7 @@ const std::string& game_title(add_context& a)
 void use_game(add_context& a, const std::filesystem::path& game)
 {
     if (a.target.game_fixed && !same_file(a.paths.game, game)) {
-        note(a, name_of(game) + " is a game copy, but the game is already set" + k_dash + "ignored", false);
+        note(a, { name_of(game), ignored("A game copy, but the game is already set"), item_state::missing });
         return;
     }
     a.paths.game = game;
@@ -426,13 +437,12 @@ void use_pkg(add_context& a, const std::filesystem::path& file)
 {
     char cid[37] = {};
     int has_eboot = 0;
-    if (ps3_vfs_pkg_info(utf8_from_path(file).c_str(), cid, &has_eboot)) {
-        note(a, describe(rejected_pkg(file, cid, false)) + k_dash + "ignored", true);
-        return;
-    }
+    const int unreadable = ps3_vfs_pkg_info(utf8_from_path(file).c_str(), cid, &has_eboot);
     const std::string tid = pkg_title_id(cid);
-    if (!is_supported_title(tid)) {
-        note(a, describe(rejected_pkg(file, cid, true)) + k_dash + "ignored", true);
+    if (unreadable || !is_supported_title(tid)) {
+        report_line l = describe(rejected_pkg(file, cid, !unreadable));
+        l.detail = ignored(l.detail);
+        note(a, std::move(l));
         return;
     }
     if (!has_eboot) {
@@ -440,16 +450,14 @@ void use_pkg(add_context& a, const std::filesystem::path& file)
         return;
     }
     const update_probe u = probe_update_pkg(a.exe, file);
-    const std::string what = name_of(file) + k_dash + "GAME UPDATE (" + (u.version.empty() ? std::string("unknown version") : "version " + u.version) + ", " +
-                             region_of(tid) + ")" + k_dash;
+    const std::string what = "Game update (" + (u.version.empty() ? std::string("unknown version") : "version " + u.version) + ", " + region_of(tid) + ")" + k_dash;
     const std::string& game_tid = game_title(a);
-    if (!u.valid) note(a, what + "not DLC and not the " + k_update_version + " update" + k_dash + "ignored", false);
-    else if (is_supported_title(game_tid) && tid != game_tid) note(a, what + "not DLC, and the game is " + region_of(game_tid) + k_dash + "ignored", false);
-    else if (a.target.update_fixed && !same_file(a.paths.update, file)) note(a, what + "not DLC, and an update is already set" + k_dash + "ignored", false);
-    else {
-        a.paths.update = file;
-        note(a, what + "used as the update", false);
-    }
+    const std::string skip = !u.valid ? "not DLC and not the " + std::string(k_update_version) + " update"
+                           : is_supported_title(game_tid) && tid != game_tid ? "not DLC, and the game is " + region_of(game_tid)
+                           : a.target.update_fixed && !same_file(a.paths.update, file) ? std::string("not DLC, and an update is already set")
+                           : std::string();
+    if (skip.empty()) a.paths.update = file;
+    note(a, { name_of(file), what + (skip.empty() ? std::string("used as the update") : ignored(skip)), skip.empty() ? item_state::ok : item_state::missing });
 }
 
 void use_rap(add_context& a, const std::filesystem::path& file, const std::array<uint8_t, 16>& rap)
@@ -459,8 +467,8 @@ void use_rap(add_context& a, const std::filesystem::path& file, const std::array
     const std::string target_name = !embedded_cid.empty()
                                         ? (embedded_cid + ".rap")
                                         : ((stem.empty() ? std::string("rap") : stem) + "_" + hex(sha256(rap.data(), rap.size())).substr(0, 16) + ".rap");
-    if (write_rap_file(exdata_dir(a.exe), target_name, rap.data())) note(a, name_of(file) + k_dash + "licence added as " + target_name, false);
-    else note(a, name_of(file) + k_dash + "licence could not be saved to the exdata folder", true);
+    if (write_rap_file(exdata_dir(a.exe), target_name, rap.data())) note(a, { name_of(file), "Licence added as " + target_name, item_state::ok });
+    else note(a, { name_of(file), "Licence could not be saved to the exdata folder", item_state::bad });
 }
 
 void sort_file(add_context& a, const std::filesystem::path& file, bool direct)
@@ -469,18 +477,18 @@ void sort_file(add_context& a, const std::filesystem::path& file, bool direct)
     std::array<uint8_t, 16> rap{};
     if (ext == ".iso") {
         if (is_supported_title(detect_game_title(a.exe, file))) use_game(a, file);
-        else note(a, name_of(file) + " is not a BLES01227 or BLUS30721 disc image" + k_dash + "ignored", false);
+        else note(a, { name_of(file), ignored("Not a BLES01227 or BLUS30721 disc image"), item_state::missing });
     } else if (ext == ".pkg") {
         use_pkg(a, file);
     } else if (ext == ".pup") {
         a.res.pup = file;
     } else if (ext == ".rap") {
         if (read_rap_bytes(file, rap)) use_rap(a, file, rap);
-        else note(a, name_of(file) + k_dash + "INVALID RAP" + k_dash + "expected 16 bytes or 32 hex digits" + k_dash + "ignored", true);
+        else note(a, { name_of(file), ignored("Invalid licence: expected 16 bytes or 32 hex digits"), item_state::bad });
     } else if (direct && read_rap_bytes(file, rap)) {
         use_rap(a, file, rap);
     } else if (direct) {
-        note(a, name_of(file) + " is not a game, update, DLC or licence file" + k_dash + "ignored", false);
+        note(a, { name_of(file), ignored("Not a game, update, DLC or licence file"), item_state::missing });
     } else {
         a.skipped++;
     }
@@ -661,11 +669,11 @@ std::vector<dlc_episode> episodes_of(const std::string& ini)
     return out;
 }
 
-std::string decrypt_text(const std::string& path)
+std::string decrypt_text(const std::string& path, const std::string& exdata)
 {
     ps3_vfile* f = ps3_vfile_open(path.c_str(), "rb");
     if (!f) return {};
-    npdrm_file* d = npdrm_open(f);
+    npdrm_file* d = npdrm_open(f, exdata.c_str());
     if (!d) {
         ps3_vfile_close(f);
         return {};
@@ -872,7 +880,7 @@ std::vector<dlc_probe> inspect_dlcs(const std::filesystem::path& exe, const game
             if (!s.common.empty() && read_all(path_from_utf8(s.common), common))
                 for (const ini_entry& e : parse_ini(decode_text(common)))
                     if (e.section == "Number") pr.numbers.insert_or_assign(e.key, e.value);
-            if (d.state == dlc_state::ok && !s.ini.empty()) pr.episodes = episodes_of(decrypt_text(s.ini));
+            if (d.state == dlc_state::ok && !s.ini.empty()) pr.episodes = episodes_of(decrypt_text(s.ini, s.exdata));
         }
         pr.status.given = std::any_of(p.launch_dlcs.begin(), p.launch_dlcs.end(), [&](const std::filesystem::path& g) { return same_file(g, files[i]); });
         out.push_back(std::move(pr));
@@ -929,21 +937,27 @@ std::vector<std::filesystem::path> unused_raps(const std::filesystem::path& exe,
 
 std::string dlc_summary(const std::vector<dlc_status>& dlcs)
 {
-    size_t ready = 0, locked = 0, unusable = 0, duplicate = 0;
+    size_t ready = 0, duplicate = 0;
+    std::vector<std::string> locked, unusable;
     for (const dlc_status& d : dlcs) {
+        const std::string name = d.name.substr(0, d.name.find(':'));
         if (d.state == dlc_state::ok) ready++;
-        else if (unlicensed(d)) locked++;
+        else if (unlicensed(d)) locked.push_back(name);
         else if (d.state == dlc_state::duplicate) duplicate++;
-        else unusable++;
+        else unusable.push_back(name);
     }
-    std::string text;
-    auto part = [&](size_t n, const char* what) {
-        if (n) text += (text.empty() ? "" : ", ") + std::to_string(n) + " " + what;
+    auto list = [](const std::vector<std::string>& names) {
+        std::string out;
+        for (size_t i = 0; i < names.size(); i++) out += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+        return out;
     };
-    part(ready, "ready");
-    part(locked, "will not work without its licence");
-    part(unusable, "unusable");
-    part(duplicate, duplicate == 1 ? "duplicate" : "duplicates");
+    std::vector<std::string> parts;
+    if (ready) parts.push_back(ready == dlcs.size() ? (ready == 1 ? std::string("Unlocked") : "All " + std::to_string(ready) + " unlocked") : std::to_string(ready) + " unlocked");
+    if (!locked.empty()) parts.push_back(list(locked) + (locked.size() == 1 ? " needs its .rap licence" : " need their .rap licences"));
+    if (!unusable.empty()) parts.push_back(list(unusable) + " cannot be used");
+    if (duplicate) parts.push_back(std::to_string(duplicate) + (duplicate == 1 ? " duplicate" : " duplicates"));
+    std::string text;
+    for (const std::string& p : parts) text += (text.empty() ? "" : " \xC2\xB7 ") + p;
     return text.empty() ? std::string("None") : text;
 }
 
@@ -1051,11 +1065,10 @@ bool game_check::ready() const
 
 std::vector<report_line> dlc_report(const game_check& check, const std::vector<report_line>& notes)
 {
-    std::vector<report_line> lines = notes;
-    for (const dlc_status& d : check.dlcs)
-        lines.push_back({ describe(d), d.state != dlc_state::ok && d.state != dlc_state::duplicate });
-    for (const auto& rap : check.unused_raps)
-        lines.push_back({ name_of(rap) + k_dash + "UNUSED LICENCE" + k_dash + "matches no added DLC", false });
+    std::vector<report_line> lines;
+    for (const dlc_status& d : check.dlcs) lines.push_back(describe(d));
+    for (const auto& rap : check.unused_raps) lines.push_back({ name_of(rap), "Unused licence: matches no added DLC", item_state::warn });
+    lines.insert(lines.end(), notes.begin(), notes.end());
     return lines;
 }
 
@@ -1118,8 +1131,8 @@ game_add_result add_game_items(const std::filesystem::path& exe, game_paths& pat
             }
         }
         if (a.skipped)
-            note(a, std::to_string(a.skipped) + (a.skipped == 1 ? " file in " : " files in ") + name_of(strip_trailing_sep(item)) +
-                        (a.skipped == 1 ? " is" : " are") + " not a game, update, DLC or licence file" + k_dash + "ignored", false);
+            note(a, { std::to_string(a.skipped) + (a.skipped == 1 ? " file in " : " files in ") + name_of(strip_trailing_sep(item)),
+                      ignored("Not a game, update, DLC or licence file"), item_state::missing });
     }
     return res;
 }
@@ -1158,7 +1171,7 @@ std::vector<report_line> apply_launch_options(const std::filesystem::path& exe, 
     });
     const std::filesystem::path chosen_update = paths.update;
     game_add_result res = add_game_items(exe, paths, opts.items, { true, !opts.game.empty(), !opts.update.empty() });
-    if (!res.pup.empty()) res.notes.push_back({ name_of(res.pup) + " is PS3 firmware, which Vajra downloads itself" + k_dash + "ignored", false });
+    if (!res.pup.empty()) res.notes.push_back({ name_of(res.pup), ignored("PS3 firmware, which Vajra downloads itself"), item_state::missing });
     const bool need_update_check = paths.update == chosen_update && opts.update.empty() &&
                                    (!opts.game.empty() || (!paths.update.empty() && !std::filesystem::is_regular_file(paths.update, ec)));
     std::string detected_tid;
@@ -1278,7 +1291,7 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     const std::vector<report_line> report = dlc_report(m.check, notes);
     for (const bool problems : { false, true })
         for (const report_line& line : report)
-            if (line.problem == problems) std::fprintf(stderr, "%s\n", line.text.c_str());
+            if (line.problem() == problems) std::fprintf(stderr, "%s\n", line.text().c_str());
     if (m.check.game.state != item_state::ok || m.check.update.state != item_state::ok || m.check.firmware.state != item_state::ok) {
         if (m.check.game.state != item_state::ok) std::fprintf(stderr, "Game check failed: %s\n", m.check.game.text.c_str());
         if (m.check.update.state != item_state::ok) std::fprintf(stderr, "Update 1.02 check failed: %s\n", m.check.update.text.c_str());
@@ -1288,7 +1301,7 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     std::string unusable;
     auto add_unusable = [&](const std::string& what) { unusable += (unusable.empty() ? "" : "; ") + what; };
     for (const report_line& line : notes)
-        if (line.problem) add_unusable(line.text.substr(0, line.text.find(k_dash)));
+        if (line.problem()) add_unusable(line.title);
     for (const dlc_status& d : m.check.dlcs)
         if (dlc_blocks(d)) add_unusable(d.name + (unlicensed(d) ? " needs its .rap in " + utf8_from_path(d.file.parent_path()) : std::string(" is unusable")));
     if (!unusable.empty()) {
@@ -1299,7 +1312,6 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     write_paths(exe, paths);
     std::filesystem::remove_all(exe / "user" / "check", ec);
     if (m.check.dlcs.empty()) std::printf("progress 1.00 Ready\n");
-    else if (m.check.licences.state == item_state::warn) std::printf("progress 1.00 Ready. DLC: %s. %s\n", m.check.dlc.text.c_str(), m.check.licences.text.c_str());
     else std::printf("progress 1.00 Ready. DLC: %s\n", m.check.dlc.text.c_str());
     std::fflush(stdout);
     return 0;
@@ -1324,7 +1336,7 @@ bool load_game_files(const std::filesystem::path& exe, const std::filesystem::pa
         if (!m.check.ready()) return false;
     }
     write_paths(exe, paths);
-    for (const report_line& line : dlc_report(m.check, notes)) std::fprintf(stderr, "[dlc] %s\n", line.text.c_str());
+    for (const report_line& line : dlc_report(m.check, notes)) std::fprintf(stderr, "[dlc] %s\n", line.text().c_str());
     out.flash = firmware_dir(exe, paths);
     out.bdvd = m.bdvd;
     out.elf = std::move(m.elf);

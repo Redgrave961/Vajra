@@ -1601,8 +1601,6 @@ void func_006AC518(ppu_context* ctx)
             vm_write_f32(fam + 0x238u, 1.f);
         }
     }
-    // The game's motion blur clamps object velocity to a few pixels per frame. The upscaler gets a wide-range pass;
-    // with motion blur on, the pass is drawn again with the game's own range for its blur.
     run(func_006AC518_lifted, ctx);
     for (uint32_t i = 0; i < nsaved; ++i) {
         vm_write32(saved[i].view + 0x100Cu, saved[i].vs);
@@ -1620,8 +1618,6 @@ void func_006AC518(ppu_context* ctx)
         g_up.vel_valid = true;
     }
     if (mb) run(func_006AC518_lifted, ctx);
-    // Upscale the lit scene here, before motion blur, depth of field, bloom and tone mapping, which then run at
-    // output resolution on the upscaled image.
     if (main_view) submit_upscale(cur_view, prev_transforms_reset, true);
 }
 extern void func_00661DA8_lifted(ppu_context* ctx);
@@ -1887,7 +1883,6 @@ void func_006784C4(ppu_context* ctx)
         }
     }
     if (fallback.dt_ms > 0.f) {
-        // Ignored by the renderer when the frame was already upscaled before post-processing.
         flush_guest_gcm();
         rsx_vk_upscale_trigger(&fallback);
         return;
