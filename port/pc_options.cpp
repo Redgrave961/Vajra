@@ -88,6 +88,9 @@ constexpr uint32_t k_value_managed = 0x40;
 constexpr uint32_t k_gfx_engine = 0x019CF64C;
 constexpr uint32_t k_gfx_set_viewport = 0x68;
 constexpr uint32_t k_gfx_get_viewport = 0x6C;
+constexpr uint32_t k_gfx_vp_rect = 0x08;
+constexpr uint32_t k_gfx_vp_flags = 0x30;
+constexpr uint32_t k_gfx_vp_render_texture = 1;
 constexpr uint32_t k_gcm_ctx_ptr = 0x01B42038;
 constexpr uint32_t k_bink_fullscreen_lr = 0x001547C0;
 enum : uint32_t { hook_save_param = 1, hook_scene_manager, hook_stick_rotation, hook_judge_update, hook_judge_destroyed };
@@ -142,6 +145,12 @@ const Choices k_language = {
     { "es", "Spanish", CELL_SYSUTIL_LANG_SPANISH },
     { "de", "German", CELL_SYSUTIL_LANG_GERMAN },
     { "it", "Italian", CELL_SYSUTIL_LANG_ITALIAN },
+};
+const Choices k_prompt_style = {
+    { "auto", "Automatic", (uint32_t)PAD_STYLE_AUTO },
+    { "playstation", "PlayStation", PAD_STYLE_PLAYSTATION },
+    { "xbox", "Xbox", PAD_STYLE_XBOX },
+    { "nintendo", "Nintendo", PAD_STYLE_NINTENDO },
 };
 
 constexpr uint32_t k_max_scale = 12;
@@ -226,11 +235,14 @@ std::optional<uint32_t> parse_resolution(const std::string& token)
     return pack_resolution(w, h);
 }
 
+constexpr uint32_t k_console_fps = 30, k_fps_step = 5, k_fps_fine_max = 240, k_fps_coarse_step = 10, k_fps_max = 360, k_fps_custom_max = 1000;
+constexpr uint32_t k_fps_standard[] = { 48, 72, 144 };
+
 std::optional<uint32_t> parse_frame_rate(const std::string& token)
 {
     if (token == "unlimited") return 0u;
     const uint32_t hz = (uint32_t)std::strtoul(token.c_str(), nullptr, 10);
-    return hz ? std::optional<uint32_t>(hz) : std::nullopt;
+    return hz >= k_console_fps && hz <= k_fps_custom_max ? std::optional<uint32_t>(hz) : std::nullopt;
 }
 
 template <const Choices& List> const Choices& fixed() { return List; }
@@ -313,22 +325,24 @@ const Choices& resolution_choices()
     return g_res_choices;
 }
 
+uint32_t g_fps_current = 0;
+
 const Choices& frame_rate_choices()
 {
     const std::vector<rsx_vk_mode>& modes = display_modes();
     if (!g_fps_choices_valid) {
+        std::vector<uint32_t> rates;
+        for (const rsx_vk_mode& m : modes)
+            if (const uint32_t hz = (uint32_t)std::lround(m.refresh); hz > k_console_fps) rates.push_back(hz);
+        for (uint32_t hz = k_console_fps; hz <= k_fps_max; hz += hz < k_fps_fine_max ? k_fps_step : k_fps_coarse_step) rates.push_back(hz);
+        rates.insert(rates.end(), std::begin(k_fps_standard), std::end(k_fps_standard));
+        if (g_fps_current) rates.push_back(g_fps_current);
+        std::sort(rates.begin(), rates.end());
+        rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
         g_fps_choices.clear();
-        if (!modes.empty()) {
-            std::vector<uint32_t> rates;
-            for (const rsx_vk_mode& m : modes)
-                if (const uint32_t hz = (uint32_t)std::lround(m.refresh); hz && hz != 30) rates.push_back(hz);
-            std::sort(rates.begin(), rates.end());
-            rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
-            g_fps_choices.reserve(rates.size() + 2);
-            g_fps_choices.push_back({ "30", "30", 30 });
-            for (const uint32_t hz : rates) g_fps_choices.push_back({ std::to_string(hz), std::to_string(hz), hz });
-            g_fps_choices.push_back({ "unlimited", "Unlimited", 0 });
-        }
+        g_fps_choices.reserve(rates.size() + 1);
+        for (const uint32_t hz : rates) g_fps_choices.push_back({ std::to_string(hz), std::to_string(hz), hz });
+        g_fps_choices.push_back({ "unlimited", "Unlimited", 0 });
         g_fps_choices_valid = g_modes_valid;
     }
     return g_fps_choices;
@@ -336,36 +350,35 @@ const Choices& frame_rate_choices()
 
 constexpr uint32_t k_aa_smaa = 0x100u;
 
-struct aa_mode {
-    const char* token;
-    const char* label;
-    uint32_t value;
-    int cap;
-};
+constexpr rsx_vk_upscaler k_upscalers[] = { RSX_VK_UPSCALER_FSR4, RSX_VK_UPSCALER_FSR3, RSX_VK_UPSCALER_DLSS };
+constexpr const char* k_upscaler_token[RSX_VK_UPSCALER_COUNT] = { "", "fsr4_", "fsr3_", "dlss_" };
+constexpr const char* k_upscaler_fallback_version[RSX_VK_UPSCALER_COUNT] = { "", "4", "3.1", "" };
+constexpr rsx_vk_upscale_quality k_qualities[] = { RSX_VK_UPSCALE_NATIVE, RSX_VK_UPSCALE_QUALITY, RSX_VK_UPSCALE_BALANCED, RSX_VK_UPSCALE_PERFORMANCE };
+constexpr const char* k_quality_token[] = { "native", "quality", "balanced", "performance" };
+constexpr const char* k_quality_label[] = { "Native AA", "Quality", "Balanced", "Performance" };
+constexpr char k_legacy_fsr_token[] = "fsr_";
 
-constexpr aa_mode k_aa_modes[] = {
-    { "off", "Off", 0u, 0 },
-    { "on", "SMAA", k_aa_smaa, 0 },
-    { "fsr_native", " Native AA", RSX_VK_UPSCALE_FSR_NATIVE, RSX_VK_UPSCALE_CAP_FSR },
-    { "fsr_quality", " Quality", RSX_VK_UPSCALE_FSR_QUALITY, RSX_VK_UPSCALE_CAP_FSR },
-    { "fsr_balanced", " Balanced", RSX_VK_UPSCALE_FSR_BALANCED, RSX_VK_UPSCALE_CAP_FSR },
-    { "fsr_performance", " Performance", RSX_VK_UPSCALE_FSR_PERFORMANCE, RSX_VK_UPSCALE_CAP_FSR },
-    { "dlaa", "NVIDIA DLAA", RSX_VK_UPSCALE_DLAA, RSX_VK_UPSCALE_CAP_DLSS },
-    { "dlss_quality", "DLSS Quality", RSX_VK_UPSCALE_DLSS_QUALITY, RSX_VK_UPSCALE_CAP_DLSS },
-    { "dlss_balanced", "DLSS Balanced", RSX_VK_UPSCALE_DLSS_BALANCED, RSX_VK_UPSCALE_CAP_DLSS },
-    { "dlss_performance", "DLSS Performance", RSX_VK_UPSCALE_DLSS_PERFORMANCE, RSX_VK_UPSCALE_CAP_DLSS },
-};
+std::string upscale_token(rsx_vk_upscaler u, rsx_vk_upscale_quality q)
+{
+    return u == RSX_VK_UPSCALER_DLSS && q == RSX_VK_UPSCALE_NATIVE ? "dlaa" : std::string(k_upscaler_token[u]) + k_quality_token[q];
+}
+
+std::string upscale_label(rsx_vk_upscaler u, rsx_vk_upscale_quality q)
+{
+    if (u == RSX_VK_UPSCALER_DLSS) return q == RSX_VK_UPSCALE_NATIVE ? "NVIDIA DLAA" : std::string("DLSS ") + k_quality_label[q];
+    const char* version = rsx_vk_upscaler_version(u);
+    return std::string("FSR ") + (version && *version ? version : k_upscaler_fallback_version[u]) + ' ' + k_quality_label[q];
+}
 
 const Choices& aa_choices()
 {
     const int caps = rsx_vk_upscaler_caps() | std::max(g_upscaler_caps_cached, 0);
     if (caps != g_upscaler_caps_cached) {
-        const char* ver = rsx_vk_upscaler_fsr_version();
-        const std::string fsr = (ver && *ver) ? ("FSR " + std::string(ver)) : std::string("FSR 3.1");
-        g_upscaler_choices.clear();
-        for (const aa_mode& m : k_aa_modes)
-            if (!m.cap || (caps & m.cap))
-                g_upscaler_choices.push_back({ m.token, m.cap == RSX_VK_UPSCALE_CAP_FSR ? fsr + m.label : std::string(m.label), m.value });
+        g_upscaler_choices = { { "off", "Off", 0u }, { "on", "SMAA", k_aa_smaa } };
+        for (const rsx_vk_upscaler u : k_upscalers)
+            if (caps & rsx_vk_upscaler_cap(u))
+                for (const rsx_vk_upscale_quality q : k_qualities)
+                    g_upscaler_choices.push_back({ upscale_token(u, q), upscale_label(u, q), (uint32_t)RSX_VK_UPSCALE(u, q) });
         g_upscaler_caps_cached = caps;
     }
     return g_upscaler_choices;
@@ -373,10 +386,17 @@ const Choices& aa_choices()
 
 std::optional<uint32_t> parse_aa(const std::string& token)
 {
-    if (token == "smaa") return k_aa_smaa;
-    for (const aa_mode& m : k_aa_modes)
-        if (token == m.token) return m.value;
+    if (token == "off") return 0u;
+    if (token == "on" || token == "smaa") return k_aa_smaa;
+    for (const rsx_vk_upscaler u : k_upscalers)
+        for (const rsx_vk_upscale_quality q : k_qualities)
+            if (token == upscale_token(u, q)) return (uint32_t)RSX_VK_UPSCALE(u, q);
     return std::nullopt;
+}
+
+std::string migrate_aa(const std::string& token)
+{
+    return token.rfind(k_legacy_fsr_token, 0) == 0 ? k_upscaler_token[RSX_VK_UPSCALER_FSR4] + token.substr(sizeof k_legacy_fsr_token - 1) : token;
 }
 
 const Choices& fsr_sharpness_choices()
@@ -488,13 +508,18 @@ void apply_aa(uint32_t value)
 void apply_fsr_sharpness(uint32_t value) { rsx_vk_set_sharpness((float)std::min(value, 100u) * 0.01f); }
 void apply_frame_rate(uint32_t value)
 {
-    const bool console = value == 30;
+    if (value && value != g_fps_current) {
+        g_fps_current = value;
+        g_fps_choices_valid = false;
+    }
+    const bool console = value == k_console_fps;
     rsx_vk_set_frame_rate(!console, console ? 0 : value);
     if (g_settings_parsed) vm_write32(k_use_vsync, console);
 }
 template <std::atomic<bool>& Flag> void apply_switch(uint32_t value) { Flag.store(value != 0, std::memory_order_relaxed); }
 template <AssistFlag Flag> void apply_assist(uint32_t value) { assists_set_flag(Flag, value != 0); }
 void apply_language(uint32_t value) { ps3_sysutil_set_language((int32_t)value); }
+void apply_prompt_style(uint32_t value) { pad_force_gamepad_style((int32_t)value); }
 void apply_sensitivity(uint32_t value) { g_mouse_units.store(value * k_mouse_units_per_step, std::memory_order_relaxed); }
 void apply_damage_mult(uint32_t value) { assists_set_damage_mult(value); }
 void apply_qte_timer(uint32_t value) { assists_set_qte_timer_pct(value); }
@@ -513,13 +538,14 @@ constexpr Option k_options[] = {
     { "display", "Display Mode", "Windowed, borderless window, or exclusive fullscreen at the display's native mode.", fixed<k_display>, "borderless", nullptr, apply_display },
     { "resolution", "Resolution", "Internal rendering resolution.", resolution_choices, nullptr, parse_resolution, apply_resolution },
     { "frame_rate", "Frame Rate", "Frame rate limit. 30 uses the console's original pacing.", frame_rate_choices, "unlimited", parse_frame_rate, apply_frame_rate },
-    { "anti_aliasing", "Anti-Aliasing / Upscaling", "SMAA, AMD FSR, or NVIDIA DLSS / DLAA anti-aliasing and upscaling.", aa_choices, "on", parse_aa, apply_aa },
+    { "anti_aliasing", "Anti-Aliasing / Upscaling", "SMAA, AMD FSR, or NVIDIA DLSS / DLAA anti-aliasing and upscaling. Where both FSR 4 and FSR 3.1 are listed, FSR 4 looks best and FSR 3.1 runs faster on low-end GPUs.", aa_choices, "on", parse_aa, apply_aa },
     { "rcas_sharpness", "RCAS Sharpness", "Robust Contrast-Adaptive Sharpening for the FSR and DLSS modes (0% disables it).", fsr_sharpness_choices, "0", parse_fsr_sharpness, apply_fsr_sharpness },
     { "motion_blur", "Motion Blur", "Blur from camera and object motion.", fixed<k_switch>, "on", nullptr, apply_switch<g_motion_blur> },
     { "depth_of_field", "Depth of Field", "Blur outside the camera's focus, mainly in cutscenes.", fixed<k_switch>, "on", nullptr, apply_switch<g_depth_of_field> },
     { "bloom", "Bloom", "Glow around bright lights.", fixed<k_switch>, "on", nullptr, apply_switch<g_bloom> },
     { "letterbox", "Cinematic Letterbox", "Black bars in cutscenes. Off shows the full picture and enlarges letterboxed movies on wide screens.", fixed<k_switch>, "on", nullptr, apply_switch<g_letterbox> },
     { "language", "Language", "Text and menu language. Takes effect after restarting the game.", fixed<k_language>, "auto", nullptr, apply_language },
+    { "button_prompts", "Controller Button Icons", "Button icons for controllers. Automatic follows the connected controller; pick a style when a remote or remapped controller reports the wrong type.", fixed<k_prompt_style>, "auto", nullptr, apply_prompt_style },
     { "god_mode", "God Mode", "Invincibility and full health.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_GOD_MODE> },
     { "inf_burst", "Infinite Burst", "Any Burst gauge gain fills the gauge completely. Spending it works normally, so scripted Burst scenes play as intended.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_INF_BURST> },
     { "inf_unlimited", "Infinite Unlimited", "Any Unlimited gauge gain fills the gauge completely, and Unlimited mode is not force-ended.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_INF_UNLIMITED> },
@@ -547,10 +573,11 @@ constexpr uint32_t row_frame_rate = option_row("frame_rate");
 constexpr uint32_t row_language = option_row("language");
 constexpr uint32_t row_cheats = option_row("god_mode");
 constexpr uint32_t row_auto_qte = option_row("auto_qte");
+constexpr uint32_t row_aa = option_row("anti_aliasing");
 constexpr uint32_t row_mouse = option_row("mouse_sensitivity");
 static_assert(row_display < std::size(k_options) && row_frame_rate < std::size(k_options) &&
               row_language < std::size(k_options) && row_cheats < std::size(k_options) &&
-              row_auto_qte < std::size(k_options) && row_mouse < std::size(k_options));
+              row_auto_qte < std::size(k_options) && row_mouse < std::size(k_options) && row_aa < std::size(k_options));
 
 const char* const k_action_keys[PAD_ACTION_COUNT] = {
     "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select",
@@ -616,7 +643,7 @@ const Page k_pages[] = {
     { "Graphics", "Display, resolution, frame rate and image effects.", 0, row_language },
     { "Keyboard & Mouse", "Key and mouse button bindings, mouse sensitivity and inversion.", row_mouse, k_all_rows },
     { "Cheats", "Gameplay assists, QTE accessibility, and non-destructive unlocks.", row_cheats, row_mouse },
-    { "Language", "Text and menu language. Takes effect the next time the game starts.", row_language, row_cheats },
+    { "Interface", "Text language and controller button icons.", row_language, row_cheats },
 };
 
 std::atomic<int> g_capture{ -1 };
@@ -667,7 +694,7 @@ void load()
         bool known = false;
         for (uint32_t r = 0; r < k_rows; r++)
             if (key == k_options[r].key) {
-                g_saved[r] = val;
+                g_saved[r] = r == row_aa ? migrate_aa(val) : val;
                 known = true;
             }
         for (int a = 0; a < PAD_ACTION_COUNT && key.rfind(k_bind_prefix, 0) == 0; a++) {
@@ -1865,23 +1892,25 @@ void func_00D71F04(ppu_context* ctx)
     refresh_gfx_viewports_if_dirty(ctx);
     const float aspect = g_aspect.load(std::memory_order_relaxed);
     const uint32_t vp = (uint32_t)ctx->gpr[4];
-    uint32_t orig_ar = 0;
+    int32_t rect[4]{};
     bool patched = false;
-    if (vp) {
-        const uint32_t bw = vm_read32(vp + 0x00u);
-        const uint32_t bh = vm_read32(vp + 0x04u);
-        const uint32_t flags = vm_read32(vp + 0x30u);
-        if (!(flags & 1u) && bw >= 1280u && (uint64_t)bw * 9u == (uint64_t)bh * 16u) {
-            orig_ar = vm_read32(vp + 0x2Cu);
-            const uint32_t want = to_bits(aspect);
-            if (orig_ar != want) {
-                vm_write32(vp + 0x2Cu, want);
+    if (vp && !(vm_read32(vp + k_gfx_vp_flags) & k_gfx_vp_render_texture)) {
+        const int32_t bw = (int32_t)vm_read32(vp), bh = (int32_t)vm_read32(vp + 4u);
+        for (uint32_t i = 0; i < 4u; i++) rect[i] = (int32_t)vm_read32(vp + k_gfx_vp_rect + 4u * i);
+        const bool centred = rect[0] * 2 + rect[2] == bw && rect[1] * 2 + rect[3] == bh;
+        if (bw >= 1280 && (int64_t)bw * 9 == (int64_t)bh * 16 && centred) {
+            const int32_t x = aspect > 1.f ? (bw - (int32_t)std::lround(bw / aspect)) / 2 : 0;
+            const int32_t y = aspect < 1.f ? (bh - (int32_t)std::lround(bh * aspect)) / 2 : 0;
+            const int32_t fit[4] = { x, y, bw - 2 * x, bh - 2 * y };
+            if (std::memcmp(fit, rect, sizeof fit)) {
+                for (uint32_t i = 0; i < 4u; i++) vm_write32(vp + k_gfx_vp_rect + 4u * i, (uint32_t)fit[i]);
                 patched = true;
             }
         }
     }
     run(func_00D71F04_lifted, ctx);
-    if (patched) vm_write32(vp + 0x2Cu, orig_ar);
+    if (patched)
+        for (uint32_t i = 0; i < 4u; i++) vm_write32(vp + k_gfx_vp_rect + 4u * i, (uint32_t)rect[i]);
 }
 
 extern void func_002BE2A8_lifted(ppu_context* ctx);
