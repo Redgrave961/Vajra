@@ -1,10 +1,10 @@
 #include "setup_window.h"
 
 #include "firmware.h"
-#include "font.h"
 #include "launcher_art.h"
 #include "raster.h"
 #include "../ps3recomp/libs/codec/stb_image.h"
+#include "../ps3recomp/runtime/platform/host_font.h"
 
 #include <SDL3/SDL.h>
 
@@ -555,7 +555,7 @@ private:
         ranges[1] = { f.size, 160, nullptr, 96, f.chars.data() + 96, 0, 0 };
         int special[4] = { 0x2013, 0x2026, 0x00B7, 0x2014 };
         ranges[2] = { f.size, 0, special, 4, f.chars.data() + 192, 0, 0 };
-        stbtt_PackFontRanges(&pc, src.ttf.data(), 0, ranges, 3);
+        stbtt_PackFontRanges(&pc, src.ttf.data(), src.index, ranges, 3);
         stbtt_PackEnd(&pc);
         int ascent = 0, descent = 0, gap = 0;
         stbtt_GetFontVMetrics(&src.info, &ascent, &descent, &gap);

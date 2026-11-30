@@ -1,6 +1,6 @@
 #include "prompt_art.h"
-#include "font.h"
 #include "raster.h"
+#include "../ps3recomp/runtime/platform/host_font.h"
 
 #include <array>
 #include <cstring>
