@@ -233,11 +233,7 @@ std::optional<uint32_t> parse_frame_rate(const std::string& token)
     return hz ? std::optional<uint32_t>(hz) : std::nullopt;
 }
 
-const Choices& display_choices() { return k_display; }
-const Choices& switch_choices() { return k_switch; }
-const Choices& damage_mult_choices() { return k_damage_mult; }
-const Choices& qte_timer_choices() { return k_qte_timer; }
-const Choices& language_choices() { return k_language; }
+template <const Choices& List> const Choices& fixed() { return List; }
 
 constexpr uint32_t k_sensitivity_steps = 20;
 
@@ -340,27 +336,36 @@ const Choices& frame_rate_choices()
 
 constexpr uint32_t k_aa_smaa = 0x100u;
 
+struct aa_mode {
+    const char* token;
+    const char* label;
+    uint32_t value;
+    int cap;
+};
+
+constexpr aa_mode k_aa_modes[] = {
+    { "off", "Off", 0u, 0 },
+    { "on", "SMAA", k_aa_smaa, 0 },
+    { "fsr_native", " Native AA", RSX_VK_UPSCALE_FSR_NATIVE, RSX_VK_UPSCALE_CAP_FSR },
+    { "fsr_quality", " Quality", RSX_VK_UPSCALE_FSR_QUALITY, RSX_VK_UPSCALE_CAP_FSR },
+    { "fsr_balanced", " Balanced", RSX_VK_UPSCALE_FSR_BALANCED, RSX_VK_UPSCALE_CAP_FSR },
+    { "fsr_performance", " Performance", RSX_VK_UPSCALE_FSR_PERFORMANCE, RSX_VK_UPSCALE_CAP_FSR },
+    { "dlaa", "NVIDIA DLAA", RSX_VK_UPSCALE_DLAA, RSX_VK_UPSCALE_CAP_DLSS },
+    { "dlss_quality", "DLSS Quality", RSX_VK_UPSCALE_DLSS_QUALITY, RSX_VK_UPSCALE_CAP_DLSS },
+    { "dlss_balanced", "DLSS Balanced", RSX_VK_UPSCALE_DLSS_BALANCED, RSX_VK_UPSCALE_CAP_DLSS },
+    { "dlss_performance", "DLSS Performance", RSX_VK_UPSCALE_DLSS_PERFORMANCE, RSX_VK_UPSCALE_CAP_DLSS },
+};
+
 const Choices& aa_choices()
 {
     const int caps = rsx_vk_upscaler_caps() | std::max(g_upscaler_caps_cached, 0);
     if (caps != g_upscaler_caps_cached) {
+        const char* ver = rsx_vk_upscaler_fsr_version();
+        const std::string fsr = (ver && *ver) ? ("FSR " + std::string(ver)) : std::string("FSR 3.1");
         g_upscaler_choices.clear();
-        g_upscaler_choices.push_back({ "off", "Off", 0u });
-        g_upscaler_choices.push_back({ "on", "SMAA", k_aa_smaa });
-        if (caps & RSX_VK_UPSCALE_CAP_FSR) {
-            const char* ver = rsx_vk_upscaler_fsr_version();
-            const std::string fsr = (ver && *ver) ? ("FSR " + std::string(ver)) : std::string("FSR 3.1");
-            g_upscaler_choices.push_back({ "fsr_native", fsr + " Native AA", RSX_VK_UPSCALE_FSR_NATIVE });
-            g_upscaler_choices.push_back({ "fsr_quality", fsr + " Quality", RSX_VK_UPSCALE_FSR_QUALITY });
-            g_upscaler_choices.push_back({ "fsr_balanced", fsr + " Balanced", RSX_VK_UPSCALE_FSR_BALANCED });
-            g_upscaler_choices.push_back({ "fsr_performance", fsr + " Performance", RSX_VK_UPSCALE_FSR_PERFORMANCE });
-        }
-        if (caps & RSX_VK_UPSCALE_CAP_DLSS) {
-            g_upscaler_choices.push_back({ "dlaa", "NVIDIA DLAA", RSX_VK_UPSCALE_DLAA });
-            g_upscaler_choices.push_back({ "dlss_quality", "DLSS Quality", RSX_VK_UPSCALE_DLSS_QUALITY });
-            g_upscaler_choices.push_back({ "dlss_balanced", "DLSS Balanced", RSX_VK_UPSCALE_DLSS_BALANCED });
-            g_upscaler_choices.push_back({ "dlss_performance", "DLSS Performance", RSX_VK_UPSCALE_DLSS_PERFORMANCE });
-        }
+        for (const aa_mode& m : k_aa_modes)
+            if (!m.cap || (caps & m.cap))
+                g_upscaler_choices.push_back({ m.token, m.cap == RSX_VK_UPSCALE_CAP_FSR ? fsr + m.label : std::string(m.label), m.value });
         g_upscaler_caps_cached = caps;
     }
     return g_upscaler_choices;
@@ -368,16 +373,9 @@ const Choices& aa_choices()
 
 std::optional<uint32_t> parse_aa(const std::string& token)
 {
-    if (token == "off") return 0u;
-    if (token == "on" || token == "smaa") return k_aa_smaa;
-    if (token == "fsr_native") return RSX_VK_UPSCALE_FSR_NATIVE;
-    if (token == "fsr_quality") return RSX_VK_UPSCALE_FSR_QUALITY;
-    if (token == "fsr_balanced") return RSX_VK_UPSCALE_FSR_BALANCED;
-    if (token == "fsr_performance") return RSX_VK_UPSCALE_FSR_PERFORMANCE;
-    if (token == "dlaa") return RSX_VK_UPSCALE_DLAA;
-    if (token == "dlss_quality") return RSX_VK_UPSCALE_DLSS_QUALITY;
-    if (token == "dlss_balanced") return RSX_VK_UPSCALE_DLSS_BALANCED;
-    if (token == "dlss_performance") return RSX_VK_UPSCALE_DLSS_PERFORMANCE;
+    if (token == "smaa") return k_aa_smaa;
+    for (const aa_mode& m : k_aa_modes)
+        if (token == m.token) return m.value;
     return std::nullopt;
 }
 
@@ -494,24 +492,12 @@ void apply_frame_rate(uint32_t value)
     rsx_vk_set_frame_rate(!console, console ? 0 : value);
     if (g_settings_parsed) vm_write32(k_use_vsync, console);
 }
-void apply_motion_blur(uint32_t value) { g_motion_blur.store(value != 0, std::memory_order_relaxed); }
-void apply_depth_of_field(uint32_t value) { g_depth_of_field.store(value != 0, std::memory_order_relaxed); }
-void apply_bloom(uint32_t value) { g_bloom.store(value != 0, std::memory_order_relaxed); }
-void apply_letterbox(uint32_t value) { g_letterbox.store(value != 0, std::memory_order_relaxed); }
+template <std::atomic<bool>& Flag> void apply_switch(uint32_t value) { Flag.store(value != 0, std::memory_order_relaxed); }
+template <AssistFlag Flag> void apply_assist(uint32_t value) { assists_set_flag(Flag, value != 0); }
 void apply_language(uint32_t value) { ps3_sysutil_set_language((int32_t)value); }
 void apply_sensitivity(uint32_t value) { g_mouse_units.store(value * k_mouse_units_per_step, std::memory_order_relaxed); }
-void apply_invert_mouse(uint32_t value) { g_invert_mouse.store(value != 0, std::memory_order_relaxed); }
-void apply_god_mode(uint32_t value) { assists_set_flag(ASSIST_GOD_MODE, value != 0); }
-void apply_inf_burst(uint32_t value) { assists_set_flag(ASSIST_INF_BURST, value != 0); }
-void apply_inf_unlimited(uint32_t value) { assists_set_flag(ASSIST_INF_UNLIMITED, value != 0); }
-void apply_one_hit_kill(uint32_t value) { assists_set_flag(ASSIST_ONE_HIT_KILL, value != 0); }
 void apply_damage_mult(uint32_t value) { assists_set_damage_mult(value); }
-void apply_auto_qte(uint32_t value) { assists_set_flag(ASSIST_AUTO_QTE, value != 0); }
-void apply_hold_mash(uint32_t value) { assists_set_flag(ASSIST_HOLD_MASH, value != 0); }
 void apply_qte_timer(uint32_t value) { assists_set_qte_timer_pct(value); }
-void apply_unlock_episodes(uint32_t value) { assists_set_flag(ASSIST_UNLOCK_EPISODES, value != 0); }
-void apply_unlock_gauges(uint32_t value) { assists_set_flag(ASSIST_UNLOCK_GAUGES, value != 0); }
-void apply_unlock_extras(uint32_t value) { assists_set_flag(ASSIST_UNLOCK_EXTRAS, value != 0); }
 
 struct Option {
     const char* key;
@@ -524,29 +510,29 @@ struct Option {
 };
 
 constexpr Option k_options[] = {
-    { "display", "Display Mode", "Windowed, borderless window, or exclusive fullscreen at the display's native mode.", display_choices, "borderless", nullptr, apply_display },
+    { "display", "Display Mode", "Windowed, borderless window, or exclusive fullscreen at the display's native mode.", fixed<k_display>, "borderless", nullptr, apply_display },
     { "resolution", "Resolution", "Internal rendering resolution.", resolution_choices, nullptr, parse_resolution, apply_resolution },
     { "frame_rate", "Frame Rate", "Frame rate limit. 30 uses the console's original pacing.", frame_rate_choices, "unlimited", parse_frame_rate, apply_frame_rate },
     { "anti_aliasing", "Anti-Aliasing / Upscaling", "SMAA, AMD FSR, or NVIDIA DLSS / DLAA anti-aliasing and upscaling.", aa_choices, "on", parse_aa, apply_aa },
     { "rcas_sharpness", "RCAS Sharpness", "Robust Contrast-Adaptive Sharpening for the FSR and DLSS modes (0% disables it).", fsr_sharpness_choices, "0", parse_fsr_sharpness, apply_fsr_sharpness },
-    { "motion_blur", "Motion Blur", "Blur from camera and object motion.", switch_choices, "on", nullptr, apply_motion_blur },
-    { "depth_of_field", "Depth of Field", "Blur outside the camera's focus, mainly in cutscenes.", switch_choices, "on", nullptr, apply_depth_of_field },
-    { "bloom", "Bloom", "Glow around bright lights.", switch_choices, "on", nullptr, apply_bloom },
-    { "letterbox", "Cinematic Letterbox", "Black bars in cutscenes. Off shows the full picture and enlarges letterboxed movies on wide screens.", switch_choices, "on", nullptr, apply_letterbox },
-    { "language", "Language", "Text and menu language. Takes effect after restarting the game.", language_choices, "auto", nullptr, apply_language },
-    { "god_mode", "God Mode", "Invincibility and full health.", switch_choices, "off", nullptr, apply_god_mode },
-    { "inf_burst", "Infinite Burst", "Any Burst gauge gain fills the gauge completely. Spending it works normally, so scripted Burst scenes play as intended.", switch_choices, "off", nullptr, apply_inf_burst },
-    { "inf_unlimited", "Infinite Unlimited", "Any Unlimited gauge gain fills the gauge completely, and Unlimited mode is not force-ended.", switch_choices, "off", nullptr, apply_inf_unlimited },
-    { "one_hit_kill", "One-Hit Kills", "Defeat enemies in a single hit.", switch_choices, "off", nullptr, apply_one_hit_kill },
-    { "damage_mult", "Damage Multiplier", "Multiply damage dealt to enemies.", damage_mult_choices, "1x", nullptr, apply_damage_mult },
-    { "auto_qte", "Automatic Perfect QTEs", "Instantly complete button, stick, and mash QTEs, and hit timed Synchronic Impacts with Excellent timing.", switch_choices, "off", nullptr, apply_auto_qte },
-    { "hold_mash", "Hold Instead of Mash", "Hold the prompted button instead of rapidly mashing.", switch_choices, "off", nullptr, apply_hold_mash },
-    { "ext_qte_timer", "Extended QTE Timers", "Slow QTE countdowns and widen Synchronic timing windows.", qte_timer_choices, "off", nullptr, apply_qte_timer },
-    { "unlock_episodes", "Unlock All Episodes", "Access all episodes without modifying your save file.", switch_choices, "off", nullptr, apply_unlock_episodes },
-    { "unlock_gauges", "Unlock All Gauges", "Access all gauges without modifying your save file.", switch_choices, "off", nullptr, apply_unlock_gauges },
-    { "unlock_extras", "Unlock All Extras", "Access all Art, CG, Movies, and Interludes without modifying your save.", switch_choices, "off", nullptr, apply_unlock_extras },
+    { "motion_blur", "Motion Blur", "Blur from camera and object motion.", fixed<k_switch>, "on", nullptr, apply_switch<g_motion_blur> },
+    { "depth_of_field", "Depth of Field", "Blur outside the camera's focus, mainly in cutscenes.", fixed<k_switch>, "on", nullptr, apply_switch<g_depth_of_field> },
+    { "bloom", "Bloom", "Glow around bright lights.", fixed<k_switch>, "on", nullptr, apply_switch<g_bloom> },
+    { "letterbox", "Cinematic Letterbox", "Black bars in cutscenes. Off shows the full picture and enlarges letterboxed movies on wide screens.", fixed<k_switch>, "on", nullptr, apply_switch<g_letterbox> },
+    { "language", "Language", "Text and menu language. Takes effect after restarting the game.", fixed<k_language>, "auto", nullptr, apply_language },
+    { "god_mode", "God Mode", "Invincibility and full health.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_GOD_MODE> },
+    { "inf_burst", "Infinite Burst", "Any Burst gauge gain fills the gauge completely. Spending it works normally, so scripted Burst scenes play as intended.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_INF_BURST> },
+    { "inf_unlimited", "Infinite Unlimited", "Any Unlimited gauge gain fills the gauge completely, and Unlimited mode is not force-ended.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_INF_UNLIMITED> },
+    { "one_hit_kill", "One-Hit Kills", "Defeat enemies in a single hit.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_ONE_HIT_KILL> },
+    { "damage_mult", "Damage Multiplier", "Multiply damage dealt to enemies.", fixed<k_damage_mult>, "1x", nullptr, apply_damage_mult },
+    { "auto_qte", "Automatic Perfect QTEs", "Instantly complete button, stick, and mash QTEs, and hit timed Synchronic Impacts with Excellent timing.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_AUTO_QTE> },
+    { "hold_mash", "Hold Instead of Mash", "Hold the prompted button instead of rapidly mashing.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_HOLD_MASH> },
+    { "ext_qte_timer", "Extended QTE Timers", "Slow QTE countdowns and widen Synchronic timing windows.", fixed<k_qte_timer>, "off", nullptr, apply_qte_timer },
+    { "unlock_episodes", "Unlock All Episodes", "Access all episodes without modifying your save file.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_UNLOCK_EPISODES> },
+    { "unlock_gauges", "Unlock All Gauges", "Access all gauges without modifying your save file.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_UNLOCK_GAUGES> },
+    { "unlock_extras", "Unlock All Extras", "Access all Art, CG, Movies, and Interludes without modifying your save.", fixed<k_switch>, "off", nullptr, apply_assist<ASSIST_UNLOCK_EXTRAS> },
     { "mouse_sensitivity", "Sensitivity", "Mouse: How fast the camera turns with the mouse.", sensitivity_choices, "10", nullptr, apply_sensitivity },
-    { "invert_mouse_y", "Invert Y", "Mouse: Moving the mouse forward looks down.", switch_choices, "off", nullptr, apply_invert_mouse },
+    { "invert_mouse_y", "Invert Y", "Mouse: Moving the mouse forward looks down.", fixed<k_switch>, "off", nullptr, apply_switch<g_invert_mouse> },
 };
 
 constexpr uint32_t option_row(std::string_view key)
@@ -638,7 +624,6 @@ uint32_t g_slot[std::size(k_bindings)];
 int g_swap_row = -1;
 std::string g_swap_text;
 
-std::mutex g_hooks_lock;
 std::atomic<uint64_t> g_save_param{ 0 };
 std::atomic<uint32_t> g_stick_lit{ 0 };
 std::atomic<uint64_t> g_spin_ms{ 0 };
@@ -1261,7 +1246,7 @@ void build_menu(ppu_context* ctx, const uint8_t* swf, Menu& menu)
 
 }
 
-std::atomic<uint64_t> g_pc_options_hooks[64]{};
+hook_table<6> g_pc_options_hooks;
 
 void pc_options_load(const std::filesystem::path& dir)
 {
@@ -1285,24 +1270,8 @@ void pc_options_boot()
 
 void pc_options_link(uint32_t function, const std::string& path)
 {
-    if (!function) return;
-    for (size_t i = 0; i < std::size(k_hooks); i++) {
-        if (path != k_hooks[i].first) continue;
-        const std::lock_guard<std::mutex> hold(g_hooks_lock);
-        static uint32_t used = 0;
-        uint32_t s = (function * 0x9E3779B1u) >> 26;
-        for (uint32_t n = 0; n < 64u; ++n, s = (s + 1u) & 63u) {
-            const uint64_t cur = g_pc_options_hooks[s].load(std::memory_order_relaxed);
-            if (cur && (uint32_t)(cur >> 32) != function) continue;
-            if (!cur) {
-                if (used >= 63u) break;
-                ++used;
-            }
-            g_pc_options_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
-            break;
-        }
-        return;
-    }
+    for (const auto& [name, id] : k_hooks)
+        if (path == name) return g_pc_options_hooks.link(function, id);
 }
 
 uint32_t pc_options_call_hook(uint32_t hook, uint32_t self)

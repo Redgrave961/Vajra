@@ -85,20 +85,8 @@ struct Member {
     float f32(uint32_t o) { const uint32_t a = at(o, vm_read32(o + k_object_class)); return a ? from_bits(vm_read32(a)) : 0.f; }
     void set_f32(uint32_t o, float v) { if (const uint32_t a = at(o, vm_read32(o + k_object_class))) vm_write32(a, to_bits(v)); }
 
-    bool flag(uint32_t o)
-    {
-        const Resolved r = bind(vm_read32(o + k_object_class));
-        return r.found && (vm_read32(o + r.offset) & r.detail) != 0;
-    }
-
-    void set_flag(uint32_t o, bool v)
-    {
-        const Resolved r = bind(vm_read32(o + k_object_class));
-        if (!r.found) return;
-        const uint32_t cur = vm_read32(o + r.offset);
-        const uint32_t next = v ? (cur | r.detail) : (cur & ~r.detail);
-        if (next != cur) vm_write32(o + r.offset, next);
-    }
+    bool flag(uint32_t o) { return sflag(o, vm_read32(o + k_object_class)); }
+    void set_flag(uint32_t o, bool v) { set_sflag(o, vm_read32(o + k_object_class), v); }
 
     bool sflag(uint32_t base, uint32_t owner)
     {

@@ -1,54 +1,24 @@
 #include "font.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <cerrno>
+#ifndef _WIN32
 #include <dlfcn.h>
-#include <fcntl.h>
 #include <fontconfig/fontconfig.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #endif
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 
 namespace {
 
 bool read_font(font& f, const std::filesystem::path& file, int index)
 {
-#ifdef _WIN32
-    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER sz{};
-    bool ok = false;
-    if (GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart <= (64ll << 20)) {
-        f.ttf.resize((size_t)sz.QuadPart);
-        DWORD got = 0;
-        ok = ReadFile(h, f.ttf.data(), (DWORD)f.ttf.size(), &got, nullptr) && got == f.ttf.size();
-    }
-    CloseHandle(h);
-#else
-    const int fd = open(file.c_str(), O_RDONLY);
-    if (fd < 0) return false;
-    struct stat st{};
-    bool ok = false;
-    if (!fstat(fd, &st) && st.st_size > 0 && st.st_size <= (64ll << 20)) {
-        f.ttf.resize((size_t)st.st_size);
-        size_t off = 0;
-        while (off < f.ttf.size()) {
-            const ssize_t n = read(fd, f.ttf.data() + off, f.ttf.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) break;
-            off += (size_t)n;
-        }
-        ok = off == f.ttf.size();
-    }
-    close(fd);
-#endif
-    if (!ok) return false;
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    const std::streamoff size = in ? (std::streamoff)in.tellg() : 0;
+    if (size <= 0 || size > (64ll << 20)) return false;
+    f.ttf.resize((size_t)size);
+    if (!in.seekg(0).read(reinterpret_cast<char*>(f.ttf.data()), size)) return false;
     const int offset = stbtt_GetFontOffsetForIndex(f.ttf.data(), index);
     return offset >= 0 && stbtt_InitFont(&f.info, f.ttf.data(), offset);
 }

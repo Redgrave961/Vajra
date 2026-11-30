@@ -1204,7 +1204,6 @@ bool run_with_progress(float start_p, float end_p, const char* label, const std:
         const int pct = (int)(mapped * 100.f);
         if (pct != last_pct) {
             std::printf("progress %.2f %s\n", mapped, label);
-            std::fflush(stdout);
             last_pct = pct;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
@@ -1212,7 +1211,6 @@ bool run_with_progress(float start_p, float end_p, const char* label, const std:
     worker.join();
     if (ok) {
         std::printf("progress %.2f %s\n", end_p, label);
-        std::fflush(stdout);
     }
     return ok;
 }
@@ -1229,7 +1227,6 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     const std::vector<report_line> notes = apply_launch_options(exe, paths, opts, &detected_tid, &game_encrypted);
 
     std::printf("progress 0.05 Checking game files\n");
-    std::fflush(stdout);
 
     if (paths.game.empty()) {
         std::fprintf(stderr, "No game path provided. Pass --game=<path> to a BLES01227 or BLUS30721 folder or decrypted ISO.\n");
@@ -1286,7 +1283,6 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     }
 
     std::printf("progress 0.95 Verifying game, update and DLC\n");
-    std::fflush(stdout);
     mounted m = mount(exe, paths, exe / "user");
     const std::vector<report_line> report = dlc_report(m.check, notes);
     for (const bool problems : { false, true })
@@ -1313,7 +1309,6 @@ int prepare_game_files(const std::filesystem::path& exe, const launch_options& o
     std::filesystem::remove_all(exe / "user" / "check", ec);
     if (m.check.dlcs.empty()) std::printf("progress 1.00 Ready\n");
     else std::printf("progress 1.00 Ready. DLC: %s\n", m.check.dlc.text.c_str());
-    std::fflush(stdout);
     return 0;
 }
 

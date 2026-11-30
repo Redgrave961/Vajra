@@ -88,7 +88,6 @@ constexpr std::pair<const char*, uint32_t> k_hooks[] = {
 constexpr uint32_t k_dirty_pc_bit = 1u << 31;
 
 std::atomic<uint32_t> g_assists_flags{ 0 };
-std::mutex g_hooks_lock;
 std::atomic<uint32_t> g_damage_mult{ 1 };
 std::atomic<uint32_t> g_qte_timer_pct{ 100 };
 std::atomic<uint32_t> g_player_pawn{ 0 };
@@ -163,7 +162,7 @@ std::atomic<bool> g_casual_reported{ false };
 
 }
 
-std::atomic<uint64_t> g_assists_hooks[256]{};
+hook_table<8> g_assists_hooks;
 
 void assists_sync_casual()
 {
@@ -199,24 +198,8 @@ void assists_set_qte_timer_pct(uint32_t pct)
 
 void assists_link(uint32_t function, const std::string& path)
 {
-    if (!function) return;
-    for (size_t i = 0; i < std::size(k_hooks); ++i) {
-        if (path != k_hooks[i].first) continue;
-        const std::lock_guard<std::mutex> hold(g_hooks_lock);
-        static uint32_t used = 0;
-        uint32_t s = (function * 0x9E3779B1u) >> 24;
-        for (uint32_t n = 0; n < 256u; ++n, s = (s + 1u) & 255u) {
-            const uint64_t cur = g_assists_hooks[s].load(std::memory_order_relaxed);
-            if (cur && (uint32_t)(cur >> 32) != function) continue;
-            if (!cur) {
-                if (used >= 255u) break;
-                ++used;
-            }
-            g_assists_hooks[s].store((uint64_t)function << 32 | k_hooks[i].second, std::memory_order_release);
-            break;
-        }
-        return;
-    }
+    for (const auto& [name, id] : k_hooks)
+        if (path == name) return g_assists_hooks.link(function, id);
 }
 
 uint32_t assists_pre_hook(uint32_t hk, uint32_t self, uint32_t function, uint32_t locals, uint32_t result)

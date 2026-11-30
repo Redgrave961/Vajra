@@ -1,6 +1,7 @@
 #pragma once
 
-#include <atomic>
+#include "hook_table.h"
+
 #include <cstdint>
 #include <string>
 
@@ -23,7 +24,7 @@ enum AssistAction : uint32_t {
     ASSIST_ACT_SKIP = 1u << 1,
 };
 
-extern std::atomic<uint64_t> g_assists_hooks[256];
+extern hook_table<8> g_assists_hooks;
 
 void assists_set_flag(AssistFlag flag, bool on);
 void assists_set_damage_mult(uint32_t mult);
@@ -37,17 +38,8 @@ void assists_post_slow(uint32_t token, uint32_t self, uint32_t result);
 
 static inline uint32_t assists_pre(uint32_t self, uint32_t function, uint32_t locals, uint32_t result)
 {
-    if (__builtin_expect(!function, 0))
-        return 0;
-    uint32_t i = (function * 0x9E3779B1u) >> 24;
-    for (;;) {
-        const uint64_t h = g_assists_hooks[i].load(std::memory_order_acquire);
-        if (__builtin_expect(!h, 1))
-            return 0;
-        if (__builtin_expect((uint32_t)(h >> 32) == function, 0))
-            return assists_pre_hook((uint32_t)h, self, function, locals, result);
-        i = (i + 1u) & 255u;
-    }
+    const uint32_t hook = g_assists_hooks.find(function);
+    return __builtin_expect(!hook, 1) ? 0 : assists_pre_hook(hook, self, function, locals, result);
 }
 
 static inline void assists_post(uint32_t token, uint32_t self, uint32_t result)

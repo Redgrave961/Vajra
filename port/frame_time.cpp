@@ -618,85 +618,22 @@ void func_00078E88(ppu_context* ctx)
         enroll(first, last, function);
 }
 
-void func_00059DB8(ppu_context* ctx)
-{
-    compound(func_00059DB8_lifted, ctx, k_float);
-}
-
-void func_00059F54(ppu_context* ctx)
-{
-    compound(func_00059F54_lifted, ctx, k_float);
-}
-
-void func_00059A44(ppu_context* ctx)
-{
-    compound(func_00059A44_lifted, ctx, k_float);
-}
-
-void func_0004FFE4(ppu_context* ctx)
-{
-    compound(func_0004FFE4_lifted, ctx, k_vector);
-}
-
-void func_0005055C(ppu_context* ctx)
-{
-    compound(func_0005055C_lifted, ctx, k_vector);
-}
-
-void func_000501A8(ppu_context* ctx)
-{
-    compound(func_000501A8_lifted, ctx, k_vector);
-}
-
-void func_0004D6BC(ppu_context* ctx)
-{
-    compound(func_0004D6BC_lifted, ctx, k_rotator);
-}
-
-void func_00057898(ppu_context* ctx)
-{
-    compound(func_00057898_lifted, ctx, k_int);
-}
-
-void func_00056288(ppu_context* ctx)
-{
-    compound(func_00056288_lifted, ctx, k_int_sum);
-}
-
-void func_00057E28(ppu_context* ctx)
-{
-    compound(func_00057E28_lifted, ctx, k_post_increment);
-}
-
-void func_00057A34(ppu_context* ctx)
-{
-    compound(func_00057A34_lifted, ctx, k_int);
-}
-
-void func_0005B730(ppu_context* ctx)
-{
-    lerp_op(func_0005B730_lifted, ctx, "ffa");
-}
-
-void func_0004F1D8(ppu_context* ctx)
-{
-    lerp_op(func_0004F1D8_lifted, ctx, "vva");
-}
-
-void func_00051E18(ppu_context* ctx)
-{
-    lerp_op(func_00051E18_lifted, ctx, "rrab");
-}
-
-void func_0005188C(ppu_context* ctx)
-{
-    lerp_op(func_0005188C_lifted, ctx, "va");
-}
-
-void func_0004E3B4(ppu_context* ctx)
-{
-    lerp_op(func_0004E3B4_lifted, ctx, "ra");
-}
+void func_00059DB8(ppu_context* ctx) { compound(func_00059DB8_lifted, ctx, k_float); }
+void func_00059F54(ppu_context* ctx) { compound(func_00059F54_lifted, ctx, k_float); }
+void func_00059A44(ppu_context* ctx) { compound(func_00059A44_lifted, ctx, k_float); }
+void func_0004FFE4(ppu_context* ctx) { compound(func_0004FFE4_lifted, ctx, k_vector); }
+void func_0005055C(ppu_context* ctx) { compound(func_0005055C_lifted, ctx, k_vector); }
+void func_000501A8(ppu_context* ctx) { compound(func_000501A8_lifted, ctx, k_vector); }
+void func_0004D6BC(ppu_context* ctx) { compound(func_0004D6BC_lifted, ctx, k_rotator); }
+void func_00057898(ppu_context* ctx) { compound(func_00057898_lifted, ctx, k_int); }
+void func_00056288(ppu_context* ctx) { compound(func_00056288_lifted, ctx, k_int_sum); }
+void func_00057E28(ppu_context* ctx) { compound(func_00057E28_lifted, ctx, k_post_increment); }
+void func_00057A34(ppu_context* ctx) { compound(func_00057A34_lifted, ctx, k_int); }
+void func_0005B730(ppu_context* ctx) { lerp_op(func_0005B730_lifted, ctx, "ffa"); }
+void func_0004F1D8(ppu_context* ctx) { lerp_op(func_0004F1D8_lifted, ctx, "vva"); }
+void func_00051E18(ppu_context* ctx) { lerp_op(func_00051E18_lifted, ctx, "rrab"); }
+void func_0005188C(ppu_context* ctx) { lerp_op(func_0005188C_lifted, ctx, "va"); }
+void func_0004E3B4(ppu_context* ctx) { lerp_op(func_0004E3B4_lifted, ctx, "ra"); }
 
 void frame_float_multiply(ppu_context* ctx)
 {
@@ -745,55 +682,16 @@ void func_00058AE0(ppu_context* ctx)
     vm_write_f32(result, vm_read_f32(a) / window_frame_time(owner, vm_read32(owner + site->extra + 4), vm_read_f32(b)));
 }
 
-void func_014F1F64(ppu_context* ctx)
-{
-    rotate(func_014F1F64_lifted, ctx, lookup((uint32_t)ctx->gpr[4]) != nullptr);
-}
-
-void func_014F2218(ppu_context* ctx)
-{
-    rotate(func_014F2218_lifted, ctx, lookup((uint32_t)ctx->gpr[4]) != nullptr);
-}
-
-void func_008F55B0(ppu_context* ctx)
-{
-    rotate(func_008F55B0_lifted, ctx, true);
-}
-
-void func_008F5740(ppu_context* ctx)
-{
-    rotate(func_008F5740_lifted, ctx, true);
-}
-
-void func_008F58C0(ppu_context* ctx)
-{
-    rotate(func_008F58C0_lifted, ctx, true);
-}
-
-void func_008F5A30(ppu_context* ctx)
-{
-    rotate(func_008F5A30_lifted, ctx, true);
-}
-
-void func_008F5BA8(ppu_context* ctx)
-{
-    rotate(func_008F5BA8_lifted, ctx, true);
-}
-
-void func_008F6288(ppu_context* ctx)
-{
-    rotate(func_008F6288_lifted, ctx, true);
-}
-
-void func_008F65C8(ppu_context* ctx)
-{
-    rotate(func_008F65C8_lifted, ctx, true);
-}
-
-void func_008F6980(ppu_context* ctx)
-{
-    rotate(func_008F6980_lifted, ctx, true);
-}
+void func_014F1F64(ppu_context* ctx) { rotate(func_014F1F64_lifted, ctx, lookup((uint32_t)ctx->gpr[4]) != nullptr); }
+void func_014F2218(ppu_context* ctx) { rotate(func_014F2218_lifted, ctx, lookup((uint32_t)ctx->gpr[4]) != nullptr); }
+void func_008F55B0(ppu_context* ctx) { rotate(func_008F55B0_lifted, ctx, true); }
+void func_008F5740(ppu_context* ctx) { rotate(func_008F5740_lifted, ctx, true); }
+void func_008F58C0(ppu_context* ctx) { rotate(func_008F58C0_lifted, ctx, true); }
+void func_008F5A30(ppu_context* ctx) { rotate(func_008F5A30_lifted, ctx, true); }
+void func_008F5BA8(ppu_context* ctx) { rotate(func_008F5BA8_lifted, ctx, true); }
+void func_008F6288(ppu_context* ctx) { rotate(func_008F6288_lifted, ctx, true); }
+void func_008F65C8(ppu_context* ctx) { rotate(func_008F65C8_lifted, ctx, true); }
+void func_008F6980(ppu_context* ctx) { rotate(func_008F6980_lifted, ctx, true); }
 
 void func_008F21A0(ppu_context* ctx)
 {
@@ -813,15 +711,8 @@ void func_00934904(ppu_context* ctx)
     vm_write32(rate, original);
 }
 
-void func_008CC0B0(ppu_context* ctx)
-{
-    velocity_decay(func_008CC0B0_lifted, ctx, 0x008CC0A8);
-}
-
-void func_008D1048(ppu_context* ctx)
-{
-    velocity_decay(func_008D1048_lifted, ctx, 0x008D1040);
-}
+void func_008CC0B0(ppu_context* ctx) { velocity_decay(func_008CC0B0_lifted, ctx, 0x008CC0A8); }
+void func_008D1048(ppu_context* ctx) { velocity_decay(func_008D1048_lifted, ctx, 0x008D1040); }
 
 void func_011368C4(ppu_context* ctx)
 {
@@ -841,12 +732,5 @@ void func_00498718(ppu_context* ctx)
     run(func_00498718_lifted, ctx);
 }
 
-void func_008C9B20(ppu_context* ctx)
-{
-    mash_meter(func_008C9B20_lifted, ctx, 0xEC, 0xF0);
-}
-
-void func_008CAABC(ppu_context* ctx)
-{
-    mash_meter(func_008CAABC_lifted, ctx, 0xD0, 0xD4);
-}
+void func_008C9B20(ppu_context* ctx) { mash_meter(func_008C9B20_lifted, ctx, 0xEC, 0xF0); }
+void func_008CAABC(ppu_context* ctx) { mash_meter(func_008CAABC_lifted, ctx, 0xD0, 0xD4); }
