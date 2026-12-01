@@ -258,7 +258,7 @@ set_source_files_properties(game_files.cpp PROPERTIES COMPILE_DEFINITIONS PORT_E
 set_source_files_properties(${RECOMP_SOURCES} ${PRX_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fms-volatile" COMPILE_DEFINITIONS "PPU_FAST_FP")
 set_source_files_properties("${RECOMP_DIR}/ppu_recomp_011.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_001333A0=func_001333A0_lifted;func_00133BD0=func_00133BD0_lifted")
 set_source_files_properties("${RECOMP_DIR}/ppu_recomp_024.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_002BE2A8=func_002BE2A8_lifted")
-set_source_files_properties("${RECOMP_DIR}/ppu_recomp_060.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_00661DA8=func_00661DA8_lifted;func_00662E70=func_00662E70_lifted;func_006631A8=func_006631A8_lifted")
+set_source_files_properties("${RECOMP_DIR}/ppu_recomp_060.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_00661DA8=func_00661DA8_lifted;func_00662E70=func_00662E70_lifted")
 set_source_files_properties("${RECOMP_DIR}/ppu_recomp_061.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_006784C4=func_006784C4_lifted")
 set_source_files_properties("${RECOMP_DIR}/ppu_recomp_128.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_00D71F04=func_00D71F04_lifted")
 set_source_files_properties("${RECOMP_DIR}/ppu_recomp_161.cpp" PROPERTIES COMPILE_DEFINITIONS "PPU_FAST_FP;func_010ED3A0=func_010ED3A0_lifted")

@@ -10,6 +10,7 @@
 #include "../ps3recomp/libs/system/sysPrxForUser.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1883,13 +1884,55 @@ bool mat4_invert_f64(const float in[16], float out[16])
 
 }
 
+namespace {
+
+struct ViewJitter {
+    uint32_t view = 0;
+    float dx = 0.f, dy = 0.f;
+};
+std::mutex g_view_jitter_lock;
+std::array<ViewJitter, 8> g_view_jitter{};
+uint32_t g_view_jitter_next = 0;
+thread_local uint32_t t_temporary_views = 0;
+
+void note_view_jitter(uint32_t view, float dx, float dy)
+{
+    std::lock_guard<std::mutex> hold(g_view_jitter_lock);
+    for (ViewJitter& j : g_view_jitter)
+        if (j.view == view) {
+            j.dx = dx;
+            j.dy = dy;
+            return;
+        }
+    g_view_jitter[g_view_jitter_next++ % g_view_jitter.size()] = { view, dx, dy };
+}
+
+ViewJitter view_jitter(uint32_t view)
+{
+    std::lock_guard<std::mutex> hold(g_view_jitter_lock);
+    for (const ViewJitter& j : g_view_jitter)
+        if (view && j.view == view) return j;
+    return {};
+}
+
+void build_temporary_view(ppu_context* ctx, void (*lifted)(ppu_context*))
+{
+    ++t_temporary_views;
+    run(lifted, ctx);
+    --t_temporary_views;
+}
+
+}
+
 static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
 {
     refresh_gfx_viewports_if_dirty(ctx);
+    const uint32_t scene_view = (uint32_t)ctx->gpr[3];
     const float aspect = g_aspect.load(std::memory_order_relaxed);
     const uint32_t up_mode = (uint32_t)rsx_vk_upscaler_active();
     uint32_t proj_ea = 0, orig_m00 = 0, orig_m11 = 0, orig_m20 = 0, orig_m21 = 0;
     bool patched = false, jittered = false;
+    float jitter_dx = 0.f, jitter_dy = 0.f;
     const float sx = (float)ctx->fpr[3], sy = (float)ctx->fpr[4];
     const bool wide_view = sx >= 16.f && sy >= 9.f && sx * 10.f >= sy * 15.f;
     if (wide_view && (aspect != 1.f || up_mode != RSX_VK_UPSCALE_OFF)) {
@@ -1902,7 +1945,7 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
                 vm_write_f32(proj_ea + 0x14u, from_bits(orig_m11) / std::max(1.f / aspect, 1.f));
                 patched = true;
             }
-            if (up_mode != RSX_VK_UPSCALE_OFF && sx >= 1024.f && sy >= 576.f &&
+            if (up_mode != RSX_VK_UPSCALE_OFF && !t_temporary_views && sx >= 1024.f && sy >= 576.f &&
                 std::fabs(vm_read_f32(proj_ea + 0x20u)) < 1e-6f && std::fabs(vm_read_f32(proj_ea + 0x24u)) < 1e-6f) {
                 const uint32_t view_ea = vm_read32((uint32_t)ctx->gpr[1] + 0xA4u);
                 if (view_ea) {
@@ -1946,10 +1989,12 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
                                 g_up.queue.push_back(cv);
                             }
                             if (jx != 0.f || jy != 0.f) {
+                                jitter_dx = (2.f * jx) / (float)rw;
+                                jitter_dy = (-2.f * jy) / (float)rh;
                                 orig_m20 = vm_read32(proj_ea + 0x20u);
                                 orig_m21 = vm_read32(proj_ea + 0x24u);
-                                vm_write_f32(proj_ea + 0x20u, from_bits(orig_m20) + (2.f * jx) / (float)rw);
-                                vm_write_f32(proj_ea + 0x24u, from_bits(orig_m21) + (-2.f * jy) / (float)rh);
+                                vm_write_f32(proj_ea + 0x20u, from_bits(orig_m20) + jitter_dx);
+                                vm_write_f32(proj_ea + 0x24u, from_bits(orig_m21) + jitter_dy);
                                 jittered = true;
                             }
                         }
@@ -1959,6 +2004,7 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
         }
     }
     run(lifted, ctx);
+    note_view_jitter(scene_view, jitter_dx, jitter_dy);
     if (jittered) {
         vm_write32(proj_ea + 0x20u, orig_m20);
         vm_write32(proj_ea + 0x24u, orig_m21);
@@ -1971,6 +2017,52 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
 
 void func_00661DA8(ppu_context* ctx) { widen_scene_view(ctx, func_00661DA8_lifted); }
 void func_00662E70(ppu_context* ctx) { widen_scene_view(ctx, func_00662E70_lifted); }
+
+extern void func_01156F14_lifted(ppu_context* ctx);
+extern void func_01156CB0_lifted(ppu_context* ctx);
+extern void func_00627B68_lifted(ppu_context* ctx);
+extern void func_014D75F8_lifted(ppu_context* ctx);
+
+void func_01156F14(ppu_context* ctx) { build_temporary_view(ctx, func_01156F14_lifted); }
+void func_01156CB0(ppu_context* ctx) { build_temporary_view(ctx, func_01156CB0_lifted); }
+
+constexpr uint32_t k_canvas_clip = 0x48, k_canvas_scene_view = 0x74;
+constexpr uint32_t k_view_view_projection = 0x270, k_game_view_projection = 0x3E0;
+
+void func_00627B68(ppu_context* ctx)
+{
+    const uint32_t canvas = (uint32_t)ctx->gpr[3], result = (uint32_t)ctx->gpr[5];
+    run(func_00627B68_lifted, ctx);
+    const ViewJitter j = view_jitter(vm_read32(canvas + k_canvas_scene_view));
+    if (j.dx == 0.f && j.dy == 0.f) return;
+    vm_write_f32(result, vm_read_f32(result) - j.dx * vm_read_f32(canvas + k_canvas_clip) * 0.5f);
+    vm_write_f32(result + 4u, vm_read_f32(result + 4u) + j.dy * vm_read_f32(canvas + k_canvas_clip + 4u) * 0.5f);
+}
+
+void func_014D75F8(ppu_context* ctx)
+{
+    const uint32_t game = (uint32_t)ctx->gpr[3];
+    run(func_014D75F8_lifted, ctx);
+    const uint32_t vp = game + k_game_view_projection;
+    std::array<ViewJitter, 8> views;
+    {
+        std::lock_guard<std::mutex> hold(g_view_jitter_lock);
+        views = g_view_jitter;
+    }
+    for (const ViewJitter& j : views) {
+        if (j.dx == 0.f && j.dy == 0.f) continue;
+        bool same = true;
+        for (uint32_t i = 0; i < 16u && same; ++i) same = vm_read32(j.view + k_view_view_projection + 4u * i) == vm_read32(vp + 4u * i);
+        if (!same) continue;
+        for (uint32_t r = 0; r < 4u; ++r) {
+            const uint32_t row = vp + 16u * r;
+            const float w = vm_read_f32(row + 12u);
+            vm_write_f32(row, vm_read_f32(row) - j.dx * w);
+            vm_write_f32(row + 4u, vm_read_f32(row + 4u) - j.dy * w);
+        }
+        return;
+    }
+}
 
 extern void func_006631A8_lifted(ppu_context* ctx);
 
@@ -1986,8 +2078,9 @@ bool deproject_screen(uint32_t view, double sx, double sy, double origin[3], dou
         view_m[i] = vm_read_f32(view + k_view_matrix + 4u * i);
     }
     if (!mat4_invert_f64(view_m, inv_view)) return false;
-    const double ssx = (sx / vm_read_f32(view + k_view_size) - 0.5) * 2.0;
-    const double ssy = (0.5 - sy / vm_read_f32(view + k_view_size + 4u)) * 2.0;
+    const ViewJitter j = view_jitter(view);
+    const double ssx = (sx / vm_read_f32(view + k_view_size) - 0.5) * 2.0 + j.dx;
+    const double ssy = (0.5 - sy / vm_read_f32(view + k_view_size + 4u)) * 2.0 + j.dy;
     auto unproject = [&](double z, double out[3]) {
         const double v[4] = { ssx, ssy, z, 1.0 };
         double h[4];
