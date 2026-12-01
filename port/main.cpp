@@ -686,9 +686,9 @@ int main(int argc, char** argv)
     std::error_code cache_ec;
     const std::filesystem::path cache_dir = data_dir / "cache";
     std::filesystem::create_directories(cache_dir, cache_ec);
-    const std::string cache_path = utf8_from_path(cache_dir / "vk_pipelines.bin");
+    const std::string cache_dir_utf8 = utf8_from_path(cache_dir);
     const std::string icon_path = utf8_from_path(icon);
-    rsx_core_set_renderer(rsx_vk_renderer(cellGame_get_title(), cache_path.c_str(), icon_path.c_str()));
+    rsx_core_set_renderer(rsx_vk_renderer(cellGame_get_title(), cache_dir_utf8.c_str(), icon_path.c_str()));
     use_button_prompts();
 
     ppu_recomp_register();
