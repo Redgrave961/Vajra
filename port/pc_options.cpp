@@ -536,10 +536,10 @@ struct Option {
 
 constexpr Option k_options[] = {
     { "display", "Display Mode", "Windowed, borderless window, or exclusive fullscreen at the display's native mode.", fixed<k_display>, "borderless", nullptr, apply_display },
-    { "resolution", "Resolution", "Internal rendering resolution.", resolution_choices, nullptr, parse_resolution, apply_resolution },
+    { "resolution", "Resolution", "Rendering resolution. With FSR or DLSS this is the output resolution, and Quality, Balanced and Performance render below it.", resolution_choices, nullptr, parse_resolution, apply_resolution },
     { "frame_rate", "Frame Rate", "Frame rate limit. 30 uses the console's original pacing.", frame_rate_choices, "unlimited", parse_frame_rate, apply_frame_rate },
-    { "anti_aliasing", "Anti-Aliasing / Upscaling", "SMAA, AMD FSR, or NVIDIA DLSS / DLAA anti-aliasing and upscaling. Where both FSR 4 and FSR 3.1 are listed, FSR 4 looks best and FSR 3.1 runs faster on low-end GPUs.", aa_choices, "on", parse_aa, apply_aa },
-    { "rcas_sharpness", "RCAS Sharpness", "Robust Contrast-Adaptive Sharpening for the FSR and DLSS modes (0% disables it).", fsr_sharpness_choices, "0", parse_fsr_sharpness, apply_fsr_sharpness },
+    { "anti_aliasing", "Anti-Aliasing / Upscaling", "SMAA, or AMD FSR and NVIDIA DLSS. Native AA and DLAA anti-alias at full resolution; Quality, Balanced and Performance render lower and upscale for more speed. FSR 4 gives the best image, FSR 3.1 is lighter on older GPUs.", aa_choices, "on", parse_aa, apply_aa },
+    { "rcas_sharpness", "RCAS Sharpness", "Extra sharpening after FSR or DLSS. 0% turns it off.", fsr_sharpness_choices, "0", parse_fsr_sharpness, apply_fsr_sharpness },
     { "motion_blur", "Motion Blur", "Blur from camera and object motion.", fixed<k_switch>, "on", nullptr, apply_switch<g_motion_blur> },
     { "depth_of_field", "Depth of Field", "Blur outside the camera's focus, mainly in cutscenes.", fixed<k_switch>, "on", nullptr, apply_switch<g_depth_of_field> },
     { "bloom", "Bloom", "Glow around bright lights.", fixed<k_switch>, "on", nullptr, apply_switch<g_bloom> },

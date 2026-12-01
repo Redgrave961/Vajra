@@ -54,7 +54,6 @@ cmake -S "$port" -B "$build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$port/linux.cmake" -DASURA_LLVM_BIN="$llvm/bin" \
     -DASURA_ARCH="$arch" -DASURA_LTO="$lto" -DASURA_PGO="$pgo" -DASURA_JOBS="$jobs" \
     -DPORT_SPU_INPUTS="$elf" \
-    -DPS3RECOMP_PAD_SDL=ON \
     -DCMAKE_PREFIX_PATH="$build/vcpkg_installed/x64-linux-llvm" \
     -DPS3RECOMP_DIR="$root/ps3recomp" \
     -DPython3_EXECUTABLE="$root/venv/bin/python"

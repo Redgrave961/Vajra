@@ -54,7 +54,6 @@ foreach ($m in "libsre", "libresc", "libsre_spu") {
     @toolchain `
     "-DASURA_ARCH=$Arch" "-DASURA_LTO=$Lto" "-DASURA_PGO=$Pgo" "-DASURA_JOBS=$Jobs" `
     "-DPORT_SPU_INPUTS=$Elf" `
-    "-DPS3RECOMP_PAD_SDL=ON" `
     "-DCMAKE_PREFIX_PATH=$($installed -replace '\\','/')/$triplet" `
     "-DPS3RECOMP_DIR=$root\ps3recomp" `
     "-DPython3_EXECUTABLE=$root\venv\Scripts\python.exe"
