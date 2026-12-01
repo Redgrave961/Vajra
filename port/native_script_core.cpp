@@ -482,7 +482,7 @@ void call_function(Vm& v, uint32_t sp0, uint32_t self, uint32_t stack, uint32_t 
 {
     const uint32_t f = sp0 - 0x940;
     v.frame(sp0, 0x940);
-    const uint32_t watch = pc_options_call(self, function);
+    const uint32_t watch = pc_options_call(self, function, stack);
     if (v.fr16(function + 0x78)) {
         call_native(v, f, 0x000407C4, self, function, stack, result);
     } else {

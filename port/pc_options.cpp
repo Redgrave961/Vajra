@@ -100,7 +100,7 @@ constexpr uint32_t k_gcm_ctx_ptr = 0x01B42038;
 constexpr uint32_t k_bink_fullscreen_lr = 0x001547C0;
 enum : uint32_t {
     hook_save_param = 1, hook_scene_manager, hook_stick_rotation, hook_judge_update, hook_judge_destroyed,
-    hook_hud_project, hook_aim_revise, hook_lock_remove, hook_movie_fix
+    hook_hud_project, hook_aim_revise, hook_lock_remove, hook_movie_fix, hook_deproject
 };
 constexpr std::pair<const char*, uint32_t> k_hooks[] = {
     { "BCGame.BCGameEngine.GetSaveParam", hook_save_param },
@@ -113,7 +113,9 @@ constexpr std::pair<const char*, uint32_t> k_hooks[] = {
     { "BCGame.BCPlayerController.BCPlayerCombat.GetAimShotVelocityRevise", hook_aim_revise },
     { "BCGame.BCPlayerController_HeavyShoot.CheckRemoveLockOnTarget", hook_lock_remove },
     { "BCGame.BCHUD.DrawTextureMovieFix", hook_movie_fix },
+    { "BCGame.BCPlayerController.DeProject", hook_deproject },
 };
+constexpr uint32_t k_frame_node = 0x10, k_frame_locals = 0x1C;
 constexpr char k_prefix[] = "PCOpt_";
 constexpr char k_bind_prefix[] = "bind_";
 constexpr float k_mouse_units_per_step = 3.f;
@@ -1416,6 +1418,25 @@ bool aim_cursor_to_canvas(uint32_t controller)
     return g_aim_swap.put(at, canvas, 2);
 }
 
+Member m_clamped_screen{ "lNewCurLoc_Screen" };
+std::atomic<uint32_t> g_aim_ctrl_fn{ 0 }, g_aim_revise_fn{ 0 };
+
+struct ExactScreen {
+    float x = 0.f, y = 0.f;
+    bool valid = false;
+} g_exact_screen;
+
+bool hold_exact_screen(uint32_t self, uint32_t stack)
+{
+    const uint32_t node = vm_read32(stack + k_frame_node);
+    uint32_t at = 0;
+    if (node && node == g_aim_ctrl_fn.load(std::memory_order_relaxed)) at = m_clamped_screen.at(vm_read32(stack + k_frame_locals), node);
+    else if (node && node == g_aim_revise_fn.load(std::memory_order_relaxed)) at = m_aim_cursor.at(self, vm_read32(self + k_object_class));
+    if (!at) return false;
+    g_exact_screen = { vm_read_f32(at), vm_read_f32(at + 4u), true };
+    return true;
+}
+
 bool widen_lock_on_fov(uint32_t controller)
 {
     const Spread s = stage_spread();
@@ -1469,12 +1490,15 @@ void pc_options_boot()
 void pc_options_link(uint32_t function, const std::string& path)
 {
     if (path == "BCGame.BCGFxMovieButton.Draw") return bind_prompt_bounds(function);
+    if (path == "BCGame.BCPlayerController.BCPlayerCombat.AimShotAimingCtrl") return g_aim_ctrl_fn.store(function, std::memory_order_relaxed);
+    if (path == "BCGame.BCPlayerController.BCPlayerCombat.GetAimShotVelocityRevise") g_aim_revise_fn.store(function, std::memory_order_relaxed);
     for (const auto& [name, id] : k_hooks)
         if (path == name) return g_pc_options_hooks.link(function, id);
 }
 
-uint32_t pc_options_call_hook(uint32_t hook, uint32_t self)
+uint32_t pc_options_call_hook(uint32_t hook, uint32_t self, uint32_t stack)
 {
+    if (hook == hook_deproject) return hold_exact_screen(self, stack) ? hook : 0;
     if (hook == hook_judge_update || hook == hook_judge_destroyed) {
         g_stick_lit.store(hook == hook_judge_update ? stick_lit(self) : 0, std::memory_order_relaxed);
         return 0;
@@ -1498,6 +1522,10 @@ uint32_t pc_options_call_hook(uint32_t hook, uint32_t self)
 
 void pc_options_returned(uint32_t hook, uint32_t result)
 {
+    if (hook == hook_deproject) {
+        g_exact_screen.valid = false;
+        return;
+    }
     if (hook == hook_aim_revise) return g_aim_swap.restore();
     if (hook == hook_lock_remove) return g_fov_swap.restore();
     if (!result) return;
@@ -1943,6 +1971,66 @@ static void widen_scene_view(ppu_context* ctx, void (*lifted)(ppu_context*))
 
 void func_00661DA8(ppu_context* ctx) { widen_scene_view(ctx, func_00661DA8_lifted); }
 void func_00662E70(ppu_context* ctx) { widen_scene_view(ctx, func_00662E70_lifted); }
+
+extern void func_006631A8_lifted(ppu_context* ctx);
+
+namespace {
+
+constexpr uint32_t k_view_size = 0x38, k_view_matrix = 0x60, k_view_inv_projection = 0x2B0;
+
+bool deproject_screen(uint32_t view, double sx, double sy, double origin[3], double dir[3])
+{
+    float inv_proj[16], view_m[16], inv_view[16];
+    for (uint32_t i = 0; i < 16u; ++i) {
+        inv_proj[i] = vm_read_f32(view + k_view_inv_projection + 4u * i);
+        view_m[i] = vm_read_f32(view + k_view_matrix + 4u * i);
+    }
+    if (!mat4_invert_f64(view_m, inv_view)) return false;
+    const double ssx = (sx / vm_read_f32(view + k_view_size) - 0.5) * 2.0;
+    const double ssy = (0.5 - sy / vm_read_f32(view + k_view_size + 4u)) * 2.0;
+    auto unproject = [&](double z, double out[3]) {
+        const double v[4] = { ssx, ssy, z, 1.0 };
+        double h[4];
+        for (int c = 0; c < 4; ++c) h[c] = v[0] * inv_proj[c] + v[1] * inv_proj[4 + c] + v[2] * inv_proj[8 + c] + v[3] * inv_proj[12 + c];
+        for (int c = 0; c < 3; ++c) out[c] = h[3] != 0.0 ? h[c] / h[3] : h[c];
+    };
+    double start[3], end[3];
+    unproject(0.0, start);
+    unproject(0.5, end);
+    const double d[3] = { end[0] - start[0], end[1] - start[1], end[2] - start[2] };
+    for (int c = 0; c < 3; ++c) {
+        origin[c] = start[0] * inv_view[c] + start[1] * inv_view[4 + c] + start[2] * inv_view[8 + c] + inv_view[12 + c];
+        dir[c] = d[0] * inv_view[c] + d[1] * inv_view[4 + c] + d[2] * inv_view[8 + c];
+    }
+    const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (len > 0.0)
+        for (int c = 0; c < 3; ++c) dir[c] /= len;
+    return true;
+}
+
+}
+
+void func_006631A8(ppu_context* ctx)
+{
+    const uint32_t view = (uint32_t)ctx->gpr[3], pos = (uint32_t)ctx->gpr[4];
+    const uint32_t out_origin = (uint32_t)ctx->gpr[5], out_dir = (uint32_t)ctx->gpr[6];
+    const float sx = vm_read_f32(pos), sy = vm_read_f32(pos + 4u);
+    double px = sx, py = sy;
+    if (g_exact_screen.valid) {
+        const auto exact = [](double scaled, double exact_pos) {
+            const double pixel = std::trunc(exact_pos);
+            return scaled + (exact_pos - pixel) * (pixel != 0.0 ? scaled / pixel : 1.0);
+        };
+        px = exact(sx, g_exact_screen.x);
+        py = exact(sy, g_exact_screen.y);
+    }
+    double o[3], d[3];
+    if (!deproject_screen(view, px, py, o, d)) return run(func_006631A8_lifted, ctx);
+    for (uint32_t c = 0; c < 3u; ++c) {
+        vm_write_f32(out_origin + 4u * c, (float)o[c]);
+        vm_write_f32(out_dir + 4u * c, (float)d[c]);
+    }
+}
 
 bool read_main_view(uint32_t sr, float cur_view[16], bool& prev_transforms_reset)
 {
