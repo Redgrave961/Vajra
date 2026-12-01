@@ -528,16 +528,16 @@ bool skipped_intro(uint32_t name)
     return false;
 }
 
-void on_trophy_register(int id, const char* name, const char* detail, char grade, int unlocked)
+constexpr int k_platinum_trophy = 0;
+
+void on_trophy_register(int id, const char*, const char*, char, int unlocked)
 {
-    const uint32_t pts = grade == 'P' ? 180u : grade == 'G' ? 90u : grade == 'S' ? 30u : 15u;
-    rl_ach_native_define((uint32_t)id, name, detail, pts);
-    if (unlocked) rl_ach_native_earlier((uint32_t)id);
+    if (unlocked && id != k_platinum_trophy) rl_ach_native_earlier((uint32_t)id);
 }
 
 void on_trophy_unlock(int id)
 {
-    rl_ach_native((uint32_t)id);
+    if (id != k_platinum_trophy) rl_ach_native((uint32_t)id);
 }
 int is_trophy_quiet(void) { return rl_ach_quiet_toasts(); }
 void on_trophy_frame(void) { rl_ach_frame(); }
