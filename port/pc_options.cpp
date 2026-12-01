@@ -88,12 +88,20 @@ constexpr uint32_t k_value_managed = 0x40;
 constexpr uint32_t k_gfx_engine = 0x019CF64C;
 constexpr uint32_t k_gfx_set_viewport = 0x68;
 constexpr uint32_t k_gfx_get_viewport = 0x6C;
-constexpr uint32_t k_gfx_vp_rect = 0x08;
+constexpr uint32_t k_gfx_vp_size = 0x10;
+constexpr uint32_t k_gfx_vp_pixel_aspect = 0x2C;
 constexpr uint32_t k_gfx_vp_flags = 0x30;
 constexpr uint32_t k_gfx_vp_render_texture = 1;
+constexpr uint32_t k_gfx_root_level0 = 0x30;
+constexpr uint32_t k_gfx_root_scale_mode = 0x84;
+constexpr uint32_t k_gfx_show_all = 1;
+constexpr uint32_t k_gfx_exact_fit = 2;
 constexpr uint32_t k_gcm_ctx_ptr = 0x01B42038;
 constexpr uint32_t k_bink_fullscreen_lr = 0x001547C0;
-enum : uint32_t { hook_save_param = 1, hook_scene_manager, hook_stick_rotation, hook_judge_update, hook_judge_destroyed };
+enum : uint32_t {
+    hook_save_param = 1, hook_scene_manager, hook_stick_rotation, hook_judge_update, hook_judge_destroyed,
+    hook_hud_project, hook_aim_revise, hook_lock_remove, hook_movie_fix
+};
 constexpr std::pair<const char*, uint32_t> k_hooks[] = {
     { "BCGame.BCGameEngine.GetSaveParam", hook_save_param },
     { "BCGame.BCHUD.GetSceneManager", hook_scene_manager },
@@ -101,6 +109,10 @@ constexpr std::pair<const char*, uint32_t> k_hooks[] = {
     { "BCGame.BCInputJudgeSystem_StickRotation.Update", hook_stick_rotation },
     { "BCGame.BCInputJudgeSystem.Update", hook_judge_update },
     { "BCGame.BCInputJudgeSystem.Destroyed", hook_judge_destroyed },
+    { "BCGame.BCGFxMoviePlayer.Project", hook_hud_project },
+    { "BCGame.BCPlayerController.BCPlayerCombat.GetAimShotVelocityRevise", hook_aim_revise },
+    { "BCGame.BCPlayerController_HeavyShoot.CheckRemoveLockOnTarget", hook_lock_remove },
+    { "BCGame.BCHUD.DrawTextureMovieFix", hook_movie_fix },
 };
 constexpr char k_prefix[] = "PCOpt_";
 constexpr char k_bind_prefix[] = "bind_";
@@ -1213,6 +1225,7 @@ bool external_call(ppu_context* ctx)
     else if (!std::strcmp(op, "StartText")) reply(ctx, 0, start_text(text_argument(ctx, 0)).c_str());
     else if (!std::strcmp(op, "Diagram")) g_controller_screen.store(first != 0, std::memory_order_relaxed);
     else if (!std::strcmp(op, "Letterbox")) reply_number(ctx, g_letterbox.load(std::memory_order_relaxed));
+    else if (!std::strcmp(op, "Aspect")) reply_number(ctx, g_aspect.load(std::memory_order_relaxed));
     else if (!std::strcmp(op, "Quit")) ps3_process_exit(0);
     return true;
 }
@@ -1251,7 +1264,24 @@ Menu g_menus[] = {
     { 84243, 0x5577A21354B4EAFFull, k_start_menu_tags },
     { 45352, 0xC58DF766DDD3BC80ull, k_logo_menu_tags },
     { 30905, 0x6EDFF88E0597725Cull, k_wide_cover_tags },
+    { 29122, 0x3061C63AEE2F9405ull, k_wide_cover_tags },
     { 51014, 0x8722369DB976359Cull, k_cinema_cover_tags },
+    { 152942, 0xFEA232BDB048DB28ull, k_huds_cover_tags },
+    { 11478, 0xCD5D2682D7F8597Aull, k_dying_cover_tags },
+    { 40610, 0x6FB349C69C741270ull, k_synchronic_cover_tags },
+    { 31708, 0x63576831D3868097ull, k_advertise_cover_tags },
+    { 149418, 0x516294C249D30D44ull, k_gameover_cover_tags },
+    { 164572, 0xAA40ED1D1867183Full, k_chapter_cover_tags },
+    { 273475, 0xAD60C4AEFF0BEB19ull, k_collection_cover_tags },
+    { 121101, 0xE730A261EFBA7521ull, k_interval_cover_tags },
+    { 170358, 0xA03BD6264ED9B167ull, k_result_cover_tags },
+    { 60334, 0x65BE596A27F57E71ull, k_lastcheck_cover_tags },
+    { 60533, 0xB9AB6D384A71FEADull, k_loading_cover_tags },
+    { 36866, 0xF229E491E64B0787ull, k_eyecatch_cover_tags },
+    { 13046, 0x8FD82834452577B3ull, k_partend_cover_tags },
+    { 23807, 0x6C697E0B8B6600A9ull, k_titleattack_cover_tags },
+    { 45430, 0xD9E3D761FB7C6FD4ull, k_tbc_cover_tags },
+    { 52499, 0xC332D85C8E2758CDull, k_endcredit_cover_tags },
 };
 std::mutex g_menu_lock;
 
@@ -1269,6 +1299,147 @@ void build_menu(ppu_context* ctx, const uint8_t* swf, Menu& menu)
     ppu_store_block((uint32_t)ctx->gpr[3], out.data(), size);
     menu.patched_size = size;
     menu.patched = (uint32_t)ctx->gpr[3];
+}
+
+constexpr float k_stage_cx = 640.f, k_stage_cy = 360.f;
+constexpr uint8_t k_ex_float_const = 0x1E;
+
+struct Spread {
+    float x, y;
+    bool unit() const { return x == 1.f && y == 1.f; }
+};
+
+Spread stage_spread()
+{
+    const float a = g_aspect.load(std::memory_order_relaxed);
+    return { std::max(a, 1.f), std::max(1.f / a, 1.f) };
+}
+
+Member m_aim_cursor{ "AimShotCurosorPos" }, m_player_camera{ "PlayerCamera" }, m_camera_cache{ "CameraCache" }, m_pov{ "POV" },
+    m_fov{ "FOV" }, m_viewport_size{ "ViewportSize" }, m_viewport_real{ "ViewportSizeReal" };
+
+struct Swap {
+    uint32_t at = 0;
+    uint32_t bits[2]{};
+    uint32_t words = 0;
+
+    bool put(uint32_t where, const float* values, uint32_t n)
+    {
+        if (!where) return false;
+        at = where;
+        words = n;
+        for (uint32_t i = 0; i < n; i++) {
+            bits[i] = vm_read32(at + 4u * i);
+            vm_write_f32(at + 4u * i, values[i]);
+        }
+        return true;
+    }
+
+    void restore()
+    {
+        for (uint32_t i = 0; i < words && at; i++) vm_write32(at + 4u * i, bits[i]);
+        at = 0;
+    }
+};
+Swap g_aim_swap, g_fov_swap;
+
+struct PromptBounds {
+    uint32_t x = 0, y = 0;
+    float aspect = 0.f;
+} g_prompt_bounds;
+
+float float_literal(uint32_t at)
+{
+    if (vm_read8(at) != k_ex_float_const) return NAN;
+    uint32_t bits = 0;
+    for (uint32_t i = 1; i <= 4u; i++) bits = bits << 8 | vm_read8(at + i);
+    return from_bits(bits);
+}
+
+void set_float_literal(uint32_t at, float value)
+{
+    const uint32_t bits = to_bits(value);
+    const uint8_t be[4] = { (uint8_t)(bits >> 24), (uint8_t)(bits >> 16), (uint8_t)(bits >> 8), (uint8_t)bits };
+    ppu_store_block(at + 1u, be, 4);
+}
+
+uint32_t find_edge_clamp(uint32_t code, uint32_t size, float extent)
+{
+    uint32_t found = 0;
+    for (uint32_t i = 0; i + 16u <= size; i++)
+        if (float_literal(code + i) == 32.f && float_literal(code + i + 6u) == extent && float_literal(code + i + 11u) == 32.f) {
+            if (found) return 0;
+            found = code + i;
+        }
+    return found;
+}
+
+void bind_prompt_bounds(uint32_t function)
+{
+    const uint32_t code = vm_read32(function + 0x4C), size = vm_read32(function + 0x50);
+    g_prompt_bounds = { find_edge_clamp(code, size, 1280.f), find_edge_clamp(code, size, 720.f), 0.f };
+}
+
+void refresh_prompt_bounds()
+{
+    const float aspect = g_aspect.load(std::memory_order_relaxed);
+    if (g_prompt_bounds.aspect == aspect) return;
+    g_prompt_bounds.aspect = aspect;
+    const Spread s = stage_spread();
+    const float bx = k_stage_cx * (s.x - 1.f), by = k_stage_cy * (s.y - 1.f);
+    if (const uint32_t at = g_prompt_bounds.x) {
+        set_float_literal(at, 32.f - bx);
+        set_float_literal(at + 6u, 1280.f + bx);
+    }
+    if (const uint32_t at = g_prompt_bounds.y) {
+        set_float_literal(at, 32.f - by);
+        set_float_literal(at + 6u, 720.f + by);
+    }
+}
+
+void hud_from_canvas(uint32_t pos)
+{
+    refresh_prompt_bounds();
+    const Spread s = stage_spread();
+    if (s.unit()) return;
+    vm_write_f32(pos, k_stage_cx + (vm_read_f32(pos) - k_stage_cx) * s.x);
+    vm_write_f32(pos + 4u, k_stage_cy + (vm_read_f32(pos + 4u) - k_stage_cy) * s.y);
+}
+
+bool aim_cursor_to_canvas(uint32_t controller)
+{
+    const Spread s = stage_spread();
+    if (s.unit()) return false;
+    const uint32_t at = m_aim_cursor.at(controller, vm_read32(controller + k_object_class));
+    if (!at) return false;
+    const float canvas[2] = { k_stage_cx + (vm_read_f32(at) - k_stage_cx) / s.x, k_stage_cy + (vm_read_f32(at + 4u) - k_stage_cy) / s.y };
+    return g_aim_swap.put(at, canvas, 2);
+}
+
+bool widen_lock_on_fov(uint32_t controller)
+{
+    const Spread s = stage_spread();
+    if (s.x == 1.f) return false;
+    const uint32_t camera = m_player_camera.obj(controller);
+    if (!camera) return false;
+    uint32_t cache_struct = 0, pov_struct = 0;
+    const uint32_t cache = m_camera_cache.at(camera, vm_read32(camera + k_object_class), &cache_struct);
+    const uint32_t pov = cache ? m_pov.at(cache, cache_struct, &pov_struct) : 0;
+    const uint32_t fov = pov ? m_fov.at(pov, pov_struct) : 0;
+    if (!fov) return false;
+    constexpr float k_deg = 3.14159265f / 180.f;
+    const float wide = 2.f * std::atan(std::tan(vm_read_f32(fov) * 0.5f * k_deg) * s.x) / k_deg;
+    return g_fov_swap.put(fov, &wide, 1);
+}
+
+void fit_movie_area(uint32_t hud)
+{
+    const uint32_t cls = vm_read32(hud + k_object_class);
+    const uint32_t size = m_viewport_size.at(hud, cls), real = m_viewport_real.at(hud, cls);
+    if (!size || !real) return;
+    const Spread s = stage_spread();
+    vm_write_f32(real, vm_read_f32(size) / s.x);
+    vm_write_f32(real + 4u, vm_read_f32(size + 4u) / s.y);
 }
 
 }
@@ -1297,6 +1468,7 @@ void pc_options_boot()
 
 void pc_options_link(uint32_t function, const std::string& path)
 {
+    if (path == "BCGame.BCGFxMovieButton.Draw") return bind_prompt_bounds(function);
     for (const auto& [name, id] : k_hooks)
         if (path == name) return g_pc_options_hooks.link(function, id);
 }
@@ -1305,6 +1477,12 @@ uint32_t pc_options_call_hook(uint32_t hook, uint32_t self)
 {
     if (hook == hook_judge_update || hook == hook_judge_destroyed) {
         g_stick_lit.store(hook == hook_judge_update ? stick_lit(self) : 0, std::memory_order_relaxed);
+        return 0;
+    }
+    if (hook == hook_aim_revise) return aim_cursor_to_canvas(self) ? hook : 0;
+    if (hook == hook_lock_remove) return widen_lock_on_fov(self) ? hook : 0;
+    if (hook == hook_movie_fix) {
+        fit_movie_area(self);
         return 0;
     }
     if (hook == hook_scene_manager && m_player_owner.obj(self)) remember(g_hud, self);
@@ -1320,6 +1498,10 @@ uint32_t pc_options_call_hook(uint32_t hook, uint32_t self)
 
 void pc_options_returned(uint32_t hook, uint32_t result)
 {
+    if (hook == hook_aim_revise) return g_aim_swap.restore();
+    if (hook == hook_lock_remove) return g_fov_swap.restore();
+    if (!result) return;
+    if (hook == hook_hud_project) return hud_from_canvas(result);
     remember(hook == hook_save_param ? g_save_param : g_scene_manager, vm_read32(result));
 }
 
@@ -1887,30 +2069,26 @@ void func_006784C4(ppu_context* ctx)
 }
 extern void func_00D71F04_lifted(ppu_context* ctx);
 
+bool gfx_stage_16x9(uint32_t root)
+{
+    uint32_t p = vm_read32(root + k_gfx_root_level0);
+    for (const uint32_t off : { 0x1Cu, 0x0Cu, 0x20u }) p = p ? vm_read32(p + off) : 0u;
+    if (!p) return false;
+    const float w = vm_read_f32(p + 0x38u) - vm_read_f32(p + 0x30u), h = vm_read_f32(p + 0x3Cu) - vm_read_f32(p + 0x34u);
+    return std::fabs(w * 9.f - h * 16.f) <= 180.f;
+}
+
 void func_00D71F04(ppu_context* ctx)
 {
     refresh_gfx_viewports_if_dirty(ctx);
-    const float aspect = g_aspect.load(std::memory_order_relaxed);
-    const uint32_t vp = (uint32_t)ctx->gpr[4];
-    int32_t rect[4]{};
-    bool patched = false;
+    const uint32_t root = (uint32_t)ctx->gpr[3], vp = (uint32_t)ctx->gpr[4];
     if (vp && !(vm_read32(vp + k_gfx_vp_flags) & k_gfx_vp_render_texture)) {
-        const int32_t bw = (int32_t)vm_read32(vp), bh = (int32_t)vm_read32(vp + 4u);
-        for (uint32_t i = 0; i < 4u; i++) rect[i] = (int32_t)vm_read32(vp + k_gfx_vp_rect + 4u * i);
-        const bool centred = rect[0] * 2 + rect[2] == bw && rect[1] * 2 + rect[3] == bh;
-        if (bw >= 1280 && (int64_t)bw * 9 == (int64_t)bh * 16 && centred) {
-            const int32_t x = aspect > 1.f ? (bw - (int32_t)std::lround(bw / aspect)) / 2 : 0;
-            const int32_t y = aspect < 1.f ? (bh - (int32_t)std::lround(bh * aspect)) / 2 : 0;
-            const int32_t fit[4] = { x, y, bw - 2 * x, bh - 2 * y };
-            if (std::memcmp(fit, rect, sizeof fit)) {
-                for (uint32_t i = 0; i < 4u; i++) vm_write32(vp + k_gfx_vp_rect + 4u * i, (uint32_t)fit[i]);
-                patched = true;
-            }
-        }
+        const int64_t w = (int32_t)vm_read32(vp + k_gfx_vp_size), h = (int32_t)vm_read32(vp + k_gfx_vp_size + 4u);
+        if (w * 9 == h * 16 && vm_read32(root + k_gfx_root_scale_mode) == k_gfx_exact_fit && gfx_stage_16x9(root))
+            vm_write32(root + k_gfx_root_scale_mode, k_gfx_show_all);
+        vm_write_f32(vp + k_gfx_vp_pixel_aspect, g_aspect.load(std::memory_order_relaxed));
     }
     run(func_00D71F04_lifted, ctx);
-    if (patched)
-        for (uint32_t i = 0; i < 4u; i++) vm_write32(vp + k_gfx_vp_rect + 4u * i, (uint32_t)rect[i]);
 }
 
 extern void func_002BE2A8_lifted(ppu_context* ctx);

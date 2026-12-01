@@ -144,6 +144,11 @@ def g_object(g, *pairs):
     g.a.op(0x43)
 
 
+def g_array(g, *vals):
+    g.push(*reversed(vals), len(vals))
+    g.a.op(0x42)
+
+
 def g_store(g, reg, val):
     g.emit(val)
     g.a.op(0x87, bytes([reg.n]))
@@ -178,6 +183,7 @@ def ge(x, y): return (g_not, less(x, y))
 def land(x, y): return (g_and, x, y)
 def new(cls): return (g_new, cls)
 def obj(*pairs): return (g_object, *pairs)
+def arr(*vals): return (g_array, *vals)
 def store(reg, val): return (g_store, reg, val)
 def func(params, regs, body): return (g_func, params, regs, body)
 def member(o, name): return (g_get, o, name)
@@ -884,46 +890,181 @@ def start_tags(page, cls, name, params, path, resize, prompt, extra=None):
     return sprite(page, b'') + export((page, 'PCOpt_Start')) + init_action(page, g)
 
 
-def wide_cover_init(g, letterbox_option):
-    horizontal = ('_xscale', '_x', 640)
-    vertical = ('_yscale', '_y', 360)
-
-    def widen(g, name, axes):
-        mc = R(2)
-        g.stmt(store(mc, get(var('_root'), name)))
-        if_(g, land(neq(mc, UNDEFINED), less(get(mc, '_xscale'), 200)), lambda g: [
-            (g.emit(setm(mc, scale, mul(get(mc, scale), 4))),
-             g.emit(setm(mc, pos, add(mid, mul(sub(get(mc, pos), mid), 4)))))
-            for scale, pos, mid in axes
-        ])
-
-    def tick(g):
-        widen(g, 'mcInst_Fade', (horizontal, vertical))
-        widen(g, 'mcInst_LetterBox', (horizontal,))
-        if letterbox_option:
-            lb = R(2)
-            g.stmt(store(lb, get(var('_root'), 'mcInst_LetterBox')))
-            if_(g, neq(lb, UNDEFINED), lambda g: g.emit(setm(lb, '_visible', ei('PCOpt_Letterbox'))))
-
-    w = R(2)
-    if_(g, eq(get(var('_root'), '__pcWide'), UNDEFINED), lambda g: (
-        g.stmt(store(w, call(var('_root'), 'createEmptyMovieClip', '__pcWide', 15999))),
-        g.emit(setm(w, 'onEnterFrame', func([], 3, tick))),
-    ))
+STAGE_W = 1280
+STAGE_H = 720
+COVER = 4
+SEAM = 1
+TIMELINE_BOTTOM = -16384
 
 
-def wide_cover_tags(letterbox_option=False):
+def area(x0, y0, x1, y1, sides='ltrb'):
+    reach = (COVER - 1) / 2
+    l, t, r, b = (s in sides for s in 'ltrb')
+    ox0, oy0 = x0 - reach * STAGE_W * l, y0 - reach * STAGE_H * t
+    ox1, oy1 = x1 + reach * STAGE_W * r, y1 + reach * STAGE_H * b
+    ix0, iy0, ix1, iy1 = x0 + SEAM * l, y0 + SEAM * t, x1 - SEAM * r, y1 - SEAM * b
+    strips = ((l, (ox0, oy0, ix0, oy1)), (r, (ix1, oy0, ox1, oy1)), (t, (ix0, oy0, ix1, iy0)), (b, (ix0, iy1, ix1, oy1)))
+    return [int(v) if v == int(v) else v for on, rect in strips if on for v in rect]
+
+
+def fill(path, colour, *rects):
+    return ('fill', path, colour, [v for rect in rects for v in area(*rect)])
+
+
+def locate(path):
+    mc = var('_root')
+    for step in path:
+        mc = call(mc, 'getInstanceAtDepth', step + TIMELINE_BOTTOM) if isinstance(step, int) else get(mc, step)
+    return mc
+
+
+def wide_fit(g):
+    mc, fx, fy, pt = R(2), R(3), R(4), R(5)
+    if_(g, eq(mc, UNDEFINED), lambda g: ret(g, UNDEFINED))
+    g.stmt(store(pt, obj(('x', STAGE_W // 2), ('y', STAGE_H // 2))))
+    g.stmt(call(get(mc, '_parent'), 'globalToLocal', pt))
+    for pos, scale, f in (('_x', '_xscale', fx), ('_y', '_yscale', fy)):
+        mid = get(pt, pos[1])
+        base, factor, shown, sized = ('__pc' + k + pos for k in 'BKPS')
+        if_(g, (g_not, land(eq(get(mc, scale), get(mc, sized)), eq(get(mc, pos), get(mc, shown)))), lambda g: (
+            g.emit(setm(mc, base, get(mc, pos))), g.emit(setm(mc, factor, get(mc, scale)))))
+        g.emit(setm(mc, scale, mul(get(mc, factor), f)))
+        g.emit(setm(mc, pos, add(mid, mul(sub(get(mc, base), mid), f))))
+        g.emit(setm(mc, sized, get(mc, scale)))
+        g.emit(setm(mc, shown, get(mc, pos)))
+
+
+def wide_paint(g):
+    clip, colour, alpha, rects, i, x0, y0, x1, y1 = (R(k) for k in range(2, 11))
+    g.stmt(call(clip, 'beginFill', colour, alpha))
+
+    def rect(g):
+        for reg, k in ((x0, 0), (y0, 1), (x1, 2), (y1, 3)):
+            g.stmt(store(reg, member(rects, add(mul(i, 4), k))))
+        g.stmt(call(clip, 'moveTo', x0, y0))
+        for x, y in ((x1, y0), (x1, y1), (x0, y1), (x0, y0)):
+            g.stmt(call(clip, 'lineTo', x, y))
+
+    loop(g, i, div(get(rects, 'length'), 4), rect)
+    g.stmt(call(clip, 'endFill'))
+
+
+def wide_tick(items):
+    def body(g):
+        aspect, fx, fy, mc = R(2), R(3), R(4), R(5)
+        fits = {'cover': (COVER, COVER), 'cover_x': (COVER, 1), 'stretch': (fx, fy)}
+        if any(mode == 'stretch' for mode, *_ in items):
+            g.stmt(store(aspect, ei('PCOpt_Aspect')))
+            g.stmt(store(fx, aspect))
+            g.stmt(store(fy, 1))
+            if_(g, less(aspect, 1), lambda g: (g.stmt(store(fx, 1)), g.stmt(store(fy, div(1, aspect)))))
+        masks = 0
+        for mode, path, *args in items:
+            if mode in fits:
+                g.stmt(call(THIS, 'fit', locate(path), *fits[mode]))
+                continue
+            g.stmt(store(mc, locate(path)))
+            if mode == 'letterbox':
+                if_(g, neq(mc, UNDEFINED), lambda g: g.emit(setm(mc, '_visible', ei('PCOpt_Letterbox'))))
+            elif mode == 'fill':
+                colour, rects = args
+                if_(g, land(neq(mc, UNDEFINED), eq(get(mc, '__pcFill'), UNDEFINED)), lambda g: g.stmt(call(
+                    THIS, 'paint', call(mc, 'createEmptyMovieClip', '__pcFill', TIMELINE_BOTTOM), colour, 100, arr(*rects))))
+            else:
+                def masked(g):
+                    g.emit(setm(mc, '__pcMask', call(THIS, 'createEmptyMovieClip', '__pcMask%d' % masks, masks)))
+                    g.stmt(call(THIS, 'paint', get(mc, '__pcMask'), 0, 1, arr(0, 0, STAGE_W, STAGE_H)))
+                    g.stmt(call(mc, 'setMask', get(mc, '__pcMask')))
+
+                if_(g, land(neq(mc, UNDEFINED), eq(get(mc, '__pcMask'), UNDEFINED)), masked)
+                masks += 1
+    return body
+
+
+def wide_cover_tags(items):
     g = Gen()
-    wide_cover_init(g, letterbox_option)
+    w = R(2)
+    modes = {mode for mode, *_ in items}
+
+    def create(g):
+        g.stmt(store(w, call(var('_root'), 'createEmptyMovieClip', '__pcWide', 15999)))
+        if modes & {'cover', 'cover_x', 'stretch'}:
+            g.emit(setm(w, 'fit', func(['mc', 'fx', 'fy'], 6, wide_fit)))
+        if modes & {'fill', 'mask'}:
+            g.emit(setm(w, 'paint', func(['clip', 'colour', 'alpha', 'rects'], 11, wide_paint)))
+        g.emit(setm(w, 'onEnterFrame', func([], 6, wide_tick(items))))
+
+    if_(g, eq(get(var('_root'), '__pcWide'), UNDEFINED), create)
     return sprite(60000, b'') + export((60000, 'PCOpt_Wide')) + init_action(60000, g)
 
 
 def title_start_tags():
-    return start_tags(71, 'TitleSelector', 'SetStart', ['mc', 'Text', 'FuncName', 'helpText'], ('m_instStart', 'mcInst_Sel1'), True, False, title_start_extra) + wide_cover_tags()
+    return start_tags(71, 'TitleSelector', 'SetStart', ['mc', 'Text', 'FuncName', 'helpText'], ('m_instStart', 'mcInst_Sel1'), True, False, title_start_extra)
 
 
 def logo_start_tags():
-    return start_tags(30, 'TitleRogo', 'Init', [], ('m_instText', 'mcInst_Text'), False, True) + wide_cover_tags()
+    return start_tags(30, 'TitleRogo', 'Init', [], ('m_instText', 'mcInst_Text'), False, True)
+
+
+STAGE = (0, 0, STAGE_W, STAGE_H)
+CENTRED = (-STAGE_W // 2, -STAGE_H // 2, STAGE_W // 2, STAGE_H // 2)
+BLACK = 0x000000
+FADE = ('cover', ('mcInst_Fade',))
+DIALOG = fill(('mcInst_CmnDialog', 'mcInst_Bg', 1), BLACK, STAGE)
+RELEASE = fill(('mcInst_Release', 1, 1), BLACK, STAGE)
+LETTERBOX = ('mcInst_LetterBox',)
+MENU_TAGS = {'title': title_tags, 'pause': pause_tags, 'start': title_start_tags, 'logo': logo_start_tags}
+COVERS = (
+    ('title', (FADE, DIALOG, fill(('mcInst_Main', 'mcInst_Base', 'mcInst_Base', 1, 1, 1), BLACK, STAGE))),
+    ('pause', (FADE, DIALOG, fill(('mcInst_Main', 50), BLACK, STAGE))),
+    ('start', (FADE, DIALOG)),
+    ('logo', ()),
+    ('wide', (FADE,)),
+    ('cinema', (('cover_x', LETTERBOX), ('letterbox', LETTERBOX))),
+    ('huds', (('stretch', ('mcInst_Damage',)), ('mask', ('mcInst_LockonInfo',)))),
+    ('dying', (('cover', ('mcInst_Main',)),)),
+    ('synchronic', (('stretch', ('mcInst_Main', 'mcInst_Timing')),)),
+    ('advertise', (('mask', ('mcInst_Main', 'mcInst_Mission')),)),
+    ('gameover', (
+        fill(('mcInst_Main', 'mcInst_Fade'), BLACK, (0, -0.5, 2613, 1589.5)),
+        fill(('mcInst_Main', 3), BLACK, CENTRED),
+        ('stretch', ('mcInst_Main', 3, 2)),
+        ('stretch', ('mcInst_Main', 3, 4)),
+        ('stretch', ('mcInst_Main', 3, 58)),
+        ('cover', ('mcInst_Main', 3, 60)),
+        DIALOG)),
+    ('chapter', (
+        FADE, DIALOG,
+        fill(('mcInst_Main', 'mcInst_Base', 1, 1), BLACK, STAGE),
+        fill(('mcInst_Main', 'mcInst_Mission', 'mcInst_Bg', 1), BLACK, STAGE))),
+    ('collection', (
+        FADE, DIALOG,
+        fill(('mcInst_Main', 'mcInst_Base', 1, 1, 1), BLACK, STAGE),
+        ('mask', ('mcInst_Main', 'mcInst_Details')))),
+    ('interval', (
+        ('cover', ('mcInst_Main', 1)),
+        ('cover', ('mcInst_Main', 'mcInst_Illust', 'mcInst_Fade')),
+        ('mask', ('mcInst_Main', 'mcInst_Illust', 'mcInst_ActiveIllust')),
+        ('mask', ('mcInst_Main', 'mcInst_Illust', 'mcInst_DeactiveIllust')),
+        fill(('mcInst_Main', 'mcInst_Letterbox', 1), BLACK, (0, 0, 1281, 92.8, 'ltr'), (0, 628.5, 1281, 721.3, 'lrb')),
+        RELEASE, DIALOG)),
+    ('result', (RELEASE, DIALOG)),
+    ('lastcheck', (DIALOG,)),
+    ('loading', (('cover', ('mcInst_Main', 'mcInst_Bg')),)),
+    ('eyecatch', (
+        fill(('mcInst_Main', 'mcInst_BgB_02'), BLACK, STAGE),
+        fill(('mcInst_Main', 'mcInst_BgA_02'), 0xFFFFFF, STAGE),
+        ('stretch', ('mcInst_Main', 'mcInst_BgB_01', 'contentHolder')),
+        ('stretch', ('mcInst_Main', 'mcInst_BgA_01', 'contentHolder')),
+        ('mask', ('mcInst_Main', 'mcInst_EffectA')),
+        ('mask', ('mcInst_Main', 'mcInst_EffectB')),
+        ('mask', ('mcInst_Main', 'mcInst_SubEffectA')),
+        ('mask', ('mcInst_Main', 'mcInst_SubEffectB')))),
+    ('partend', (fill(('mcInst_Main', 'mcInst_Bg'), BLACK, CENTRED),)),
+    ('titleattack', (fill(('mcInst_Main',), BLACK, CENTRED),)),
+    ('tbc', (fill(('mcInst_Main', 'mcInst_BgNone'), BLACK, CENTRED),)),
+    ('endcredit', (('mask', ('mcInst_Main', 'mcInst_Credit')),)),
+)
 
 
 def array(name, data):
@@ -932,13 +1073,12 @@ def array(name, data):
 
 
 def write_inc(path):
-    Path(path).write_text(array('k_title_menu_tags', title_tags() + wide_cover_tags()) + '\n'
-                          + array('k_pause_menu_tags', pause_tags() + wide_cover_tags()) + '\n'
-                          + array('k_start_menu_tags', title_start_tags()) + '\n'
-                          + array('k_logo_menu_tags', logo_start_tags()) + '\n'
-                          + array('k_wide_cover_tags', wide_cover_tags()) + '\n'
-                          + array('k_cinema_cover_tags', wide_cover_tags(True)),
-                          encoding='ascii', newline='\n')
+    arrays = []
+    for name, items in COVERS:
+        menu = MENU_TAGS.get(name)
+        data = (menu() if menu else b'') + (wide_cover_tags(items) if items else b'')
+        arrays.append(array('k_%s_%s_tags' % (name, 'menu' if menu else 'cover'), data))
+    Path(path).write_text('\n'.join(arrays), encoding='ascii', newline='\n')
 
 
 if __name__ == '__main__':

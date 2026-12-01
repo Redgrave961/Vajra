@@ -499,7 +499,7 @@ void call_function(Vm& v, uint32_t sp0, uint32_t self, uint32_t stack, uint32_t 
             call_script(v, f, self, stack, result, function);
         }
     }
-    if (__builtin_expect(watch != 0, 0) && result) pc_options_returned(watch, result);
+    if (__builtin_expect(watch != 0, 0)) pc_options_returned(watch, result);
     const uint32_t rf = v.fr32(k_runtime_flags);
     if (__builtin_expect((rf & 2u) != 0, 0)) v.fw32(k_runtime_flags, rf & ~2u);
 }
