@@ -213,6 +213,8 @@ add_executable(${PROJECT_NAME}
     assists.cpp
     pc_options.cpp
     presence.cpp
+    shader_scan.cpp
+    shader_prepare.cpp
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_loader.cpp"
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_hle.cpp"
     "${PS3RECOMP_DIR}/runtime/ppu/ppu_fs.cpp"
@@ -235,7 +237,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${PS3RECOMP_DIR}/libs/video")
 
 find_package(SDL3 CONFIG REQUIRED)
-target_link_libraries(${PROJECT_NAME} PRIVATE ps3recomp_runtime rl_achievements SDL3::SDL3)
+find_package(ZLIB CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE ps3recomp_runtime rl_achievements SDL3::SDL3 ZLIB::ZLIBSTATIC)
 set_target_properties(${PROJECT_NAME} PROPERTIES LINKER_LANGUAGE CXX WIN32_EXECUTABLE TRUE OUTPUT_NAME Vajra)
 set_source_files_properties(cpu_check.c PROPERTIES COMPILE_OPTIONS "-march=x86-64;-fno-lto;-fno-profile-instr-generate;-fno-profile-instr-use")
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-e,vajra_entry)

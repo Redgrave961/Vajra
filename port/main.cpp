@@ -6,6 +6,7 @@
 #include "presence.h"
 #include "rl_achievements.h"
 #include "rsx_core.h"
+#include "shader_prepare.h"
 #include "vk/rsx_vk.h"
 #include "vm_track.h"
 #include "../ps3recomp/libs/network/sceNpTrophy.h"
@@ -203,7 +204,6 @@ void crash_dump(const EXCEPTION_POINTERS* ep, const char* kind)
         DWORD64 frame;
         RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, f, &ctx, &data, &frame, nullptr);
     }
-    rsx_vk_on_crash();
     std::fflush(stderr);
 }
 
@@ -322,7 +322,6 @@ void crash_signal(int sig, siginfo_t* si, void* ctx)
                          (unsigned long long)uc->uc_mcontext.gregs[REG_RIP]);
         crash_walk w{ (uintptr_t)uc->uc_mcontext.gregs[REG_RIP], -1 };
         _Unwind_Backtrace(crash_frame, &w);
-        rsx_vk_on_crash();
         std::fflush(stderr);
     }
     _exit(128 + sig);
@@ -676,7 +675,6 @@ int main(int argc, char** argv)
     }
 
     const uint32_t entry = elf ? ppu_load_elf(elf) : ppu_load_elf_image(files.elf.data(), files.elf.size());
-    std::vector<uint8_t>().swap(files.elf);
     if (!entry) {
         std::printf("cannot load %s\n", elf ? elf : "the update's EBOOT");
         return 1;
@@ -690,6 +688,8 @@ int main(int argc, char** argv)
     const std::string icon_path = utf8_from_path(icon);
     rsx_core_set_renderer(rsx_vk_renderer(cellGame_get_title(), cache_dir_utf8.c_str(), icon_path.c_str()));
     use_button_prompts();
+    prepare_shaders(files);
+    std::vector<uint8_t>().swap(files.elf);
 
     ppu_recomp_register();
     ppu_exec_enable_wrapped();
