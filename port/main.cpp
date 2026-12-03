@@ -465,6 +465,30 @@ std::filesystem::path executable_dir()
     return std::filesystem::path(image && *image ? image : std::filesystem::read_symlink("/proc/self/exe")).parent_path();
 }
 
+std::filesystem::path default_data_dir(const std::filesystem::path& legacy)
+{
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    const char* home = std::getenv("HOME");
+    std::filesystem::path base;
+    if (xdg && std::filesystem::path(xdg).is_absolute()) base = xdg;
+    else if (home && std::filesystem::path(home).is_absolute()) base = std::filesystem::path(home) / ".local" / "share";
+    else return legacy;
+    const std::filesystem::path dir = base / "vajra";
+    std::error_code ec;
+    if (std::filesystem::exists(dir, ec)) return dir;
+    std::filesystem::create_directories(dir, ec);
+    for (const char* name : { "asura_paths.ini", "asura_settings.ini", "asura.log", "user", "cache" }) {
+        const std::filesystem::path from = legacy / name, to = dir / name;
+        if (!std::filesystem::exists(from, ec)) continue;
+        std::filesystem::rename(from, to, ec);
+        if (!ec) continue;
+        std::filesystem::copy(from, to, std::filesystem::copy_options::recursive, ec);
+        if (ec) std::filesystem::remove_all(to, ec);
+        else std::filesystem::remove_all(from, ec);
+    }
+    return dir;
+}
+
 void default_env(const char* name, const std::filesystem::path& value) { setenv(name, value.c_str(), 0); }
 
 void attach_log(const std::filesystem::path& exe)
@@ -650,7 +674,7 @@ int main(int argc, char** argv)
         if (const char* env_data = std::getenv("RECOMPLAUNCHER_DATA"); env_data && *env_data)
             data_dir = path_from_utf8(env_data);
         else
-            data_dir = exe;
+            data_dir = default_data_dir(exe);
 #endif
     }
     {
