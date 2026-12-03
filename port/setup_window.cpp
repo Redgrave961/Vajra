@@ -46,11 +46,11 @@ constexpr rgba c_row_hover{ 46, 22, 22, 125 };
 constexpr rgba c_divider{ 210, 120, 74, 28 };
 
 constexpr rgba c_text{ 248, 243, 238 }, c_sub{ 202, 186, 178 }, c_dim{ 134, 118, 112 };
-constexpr rgba c_gold{ 244, 194, 102 }, c_gold_bright{ 255, 230, 172 };
+constexpr rgba c_ember{ 255, 51, 0 }, c_ember_bright{ 255, 168, 132 };
 
-constexpr rgba c_play_base{ 182, 30, 22 }, c_play_hot{ 226, 52, 30 }, c_play_down{ 130, 18, 16 };
+constexpr rgba c_play_base{ 236, 46, 0 }, c_play_hot{ 255, 74, 22 }, c_play_down{ 176, 34, 0 };
 constexpr rgba c_btn_base{ 28, 20, 22, 234 }, c_btn_hot{ 56, 28, 26, 248 }, c_btn_down{ 20, 14, 15, 250 };
-constexpr rgba c_gold_base{ 56, 30, 18, 238 }, c_gold_hot{ 88, 46, 24, 250 };
+constexpr rgba c_ember_base{ 255, 51, 0, 240 }, c_ember_hot{ 255, 86, 36, 252 }, c_ember_down{ 196, 38, 0, 252 };
 constexpr rgba c_disabled{ 24, 18, 19, 215 };
 
 constexpr rgba c_ok{ 98, 214, 122 }, c_warn{ 246, 188, 76 }, c_bad{ 242, 96, 82 }, c_missing{ 138, 122, 114 };
@@ -98,7 +98,7 @@ int glyph_index(uint32_t cp)
     return '?' - 32;
 }
 
-enum class btn_style { secondary, gold, play };
+enum class btn_style { secondary, ember, play };
 
 struct button {
     SDL_FRect r;
@@ -496,13 +496,12 @@ private:
             if (cur_pointer && cur_default) SDL_SetCursor(is_pointer ? cur_pointer : cur_default);
         }
 
-        text_shadow(hero_title, "VAJRA", k_pad, 42.f, c_gold_bright, 3.0f);
-        text_shadow(hero_sub, "ASURA'S WRATH", k_pad + 2.f, 96.f, c_gold, 0.8f);
+        text_shadow(hero_title, "VAJRA", k_pad, 42.f, c_text, 3.0f);
+        text_shadow(hero_sub, "ASURA'S WRATH", k_pad + 2.f, 96.f, c_ember, 0.8f);
         float header_w = k_w - 2 * k_pad;
         for (const button& b : buttons)
             if (b.id == a_add_files || b.id == a_add_folder) header_w = std::min(header_w, b.r.x - 16.f - k_pad);
-        text_shadow(body, fit(body, "Add your game files, or drag and drop files or folders anywhere.", header_w), k_pad, k_hero_h - 60.f, c_sub);
-        text_shadow(body, fit(body, "The 1.02 update and audio codecs then download from Sony automatically. DLC is optional.", header_w), k_pad, k_hero_h - 36.f, c_dim);
+        text_shadow(body, fit(body, "Add your game files, or drag and drop files or folders anywhere.", header_w), k_pad, k_hero_h - 45.f, c_sub);
 
         const float panel_h = 5.f * k_row_h + 16.f;
         const SDL_FRect pr{ k_pad, k_panel_y, k_w - 2 * k_pad, panel_h };
@@ -697,7 +696,7 @@ private:
         const bool wanted = check.game.state != item_state::ok || check.licences.state == item_state::warn;
         float hx = k_w - k_pad;
         for (const auto& [label, id, style] : { std::tuple{ "Add Folder\xE2\x80\xA6", a_add_folder, btn_style::secondary },
-                                                std::tuple{ "Add Files\xE2\x80\xA6", a_add_files, wanted ? btn_style::gold : btn_style::secondary } }) {
+                                                std::tuple{ "Add Files\xE2\x80\xA6", a_add_files, wanted ? btn_style::ember : btn_style::secondary } }) {
             const float w = std::max(120.f, measure(btn_font, label) + 32.f);
             hx -= w;
             buttons.push_back({ { hx, k_hero_h - 54.f, w, 38.f }, label, id, !busy, style });
@@ -706,13 +705,13 @@ private:
         std::reverse(buttons.begin(), buttons.end());
         if (!check.title_id.empty())
             add_row_btns(1, { { check.update.state == item_state::ok ? "Redownload" : "Download", a_update_download,
-                                check.update.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
+                                check.update.state == item_state::ok ? btn_style::secondary : btn_style::ember } });
         if (!report.empty() && !paths.dlcs.empty())
             add_row_btns(2, { { "Details", a_dlc_details, btn_style::secondary }, { "Clear", a_dlc_clear, btn_style::secondary } });
         else if (!report.empty()) add_row_btns(2, { { "Details", a_dlc_details, btn_style::secondary } });
         else if (!paths.dlcs.empty()) add_row_btns(2, { { "Clear", a_dlc_clear, btn_style::secondary } });
         add_row_btns(4, { { check.firmware.state == item_state::ok ? "Reinstall" : "Download", a_download,
-                            check.firmware.state == item_state::ok ? btn_style::secondary : btn_style::gold } });
+                            check.firmware.state == item_state::ok ? btn_style::secondary : btn_style::ember } });
 
         const bool ready = check.ready() && !busy;
         buttons.push_back({ { k_pad, k_h - 78.f, k_w - 2 * k_pad, 54.f }, play_label(checking_files), a_play, ready, btn_style::play });
@@ -795,11 +794,11 @@ private:
             aa_rect({ r.x + 64.f, r.y + 46.f, width, 8.f }, 4.f, { 42, 32, 30, 255 });
             if (p > 0.f) {
                 const float fw = std::max(10.f, width * p);
-                aa_shadow({ r.x + 64.f, r.y + 46.f, fw, 8.f }, 4.f, 4.f, { 242, 160, 54, 110 });
-                aa_rect({ r.x + 64.f, r.y + 46.f, fw, 8.f }, 4.f, c_gold);
+                aa_shadow({ r.x + 64.f, r.y + 46.f, fw, 8.f }, 4.f, 4.f, { 255, 51, 0, 110 });
+                aa_rect({ r.x + 64.f, r.y + 46.f, fw, 8.f }, 4.f, c_ember);
             }
             const std::string label = std::string(job.phase == 1 ? "Downloading " : "Installing ") + std::to_string((int)(p * 100)) + "%";
-            text(body, label, r.x + 64.f + width - measure(body, label), r.y + 15.f, c_gold);
+            text(body, label, r.x + 64.f + width - measure(body, label), r.y + 15.f, c_ember_bright);
             return;
         }
         const bool failed = i == job.row.load() && job.phase == 3;
@@ -824,7 +823,7 @@ private:
         aa_rect(pr, 16.f, fade({ 17, 12, 13, 252 }));
         aa_border(pr, 16.f, fade(c_panel_border));
 
-        text_shadow(heading, "DLC and licences", pr.x + 28.f, pr.y + 26.f, fade(c_gold_bright));
+        text_shadow(heading, "DLC and licences", pr.x + 28.f, pr.y + 26.f, fade(c_text));
         text(body, fit(body, check.dlc.text, pr.w - 56.f), pr.x + 28.f, pr.y + 62.f, fade(state_color(check.licences.state == item_state::warn ? item_state::warn : check.dlc.state)));
         grad_rect({ pr.x + 20.f, pr.y + 96.f, pr.w - 40.f, 1.f }, fade(c_divider), fade(c_divider));
 
@@ -896,16 +895,18 @@ private:
             aa_shadow({ r.x, r.y + 3.f, r.w, r.h }, 7.f, rad, { 0, 0, 0, (uint8_t)(95 + anim.hover * 45) });
             if (is_play) {
                 const float pulse = 0.5f + 0.5f * std::sin(t * 2.4f);
-                aa_shadow(r, 11.f + anim.hover * 4.f, rad, { 232, 68, 28, (uint8_t)(60 + pulse * 45 + anim.hover * 65) });
+                aa_shadow(r, 11.f + anim.hover * 4.f, rad, { 255, 51, 0, (uint8_t)(60 + pulse * 45 + anim.hover * 65) });
+            } else if (b.style == btn_style::ember) {
+                aa_shadow(r, 8.f + anim.hover * 3.f, rad, { 255, 51, 0, (uint8_t)(70 + anim.hover * 70.f) });
             } else if (anim.hover > 0.01f) {
-                aa_shadow(r, 8.f, rad, { 244, 192, 92, (uint8_t)(anim.hover * 72.f) });
+                aa_shadow(r, 8.f, rad, { 255, 90, 40, (uint8_t)(anim.hover * 60.f) });
             }
         }
 
         rgba fill = c_disabled;
         if (b.enabled) {
             if (is_play) fill = lerp_c(lerp_c(c_play_base, c_play_hot, anim.hover), c_play_down, anim.press);
-            else if (b.style == btn_style::gold) fill = lerp_c(lerp_c(c_gold_base, c_gold_hot, anim.hover), c_btn_down, anim.press);
+            else if (b.style == btn_style::ember) fill = lerp_c(lerp_c(c_ember_base, c_ember_hot, anim.hover), c_ember_down, anim.press);
             else fill = lerp_c(lerp_c(c_btn_base, c_btn_hot, anim.hover), c_btn_down, anim.press);
         }
         aa_rect(r, rad, fill);
@@ -939,10 +940,10 @@ private:
 
         rgba border{ 72, 50, 48, 80 };
         if (b.enabled) {
-            if (focused) border = c_gold_bright;
+            if (focused) border = c_ember_bright;
             else if (is_play) border = lerp_c({ 246, 152, 88, 165 }, { 255, 224, 166, 240 }, anim.hover);
-            else if (b.style == btn_style::gold) border = lerp_c({ 238, 168, 78, 195 }, c_gold_bright, anim.hover);
-            else border = lerp_c({ 148, 92, 68, 105 }, { 244, 156, 82, 230 }, anim.hover);
+            else if (b.style == btn_style::ember) border = lerp_c({ 255, 120, 80, 200 }, { 255, 200, 176, 240 }, anim.hover);
+            else border = lerp_c({ 148, 92, 68, 105 }, { 255, 120, 80, 230 }, anim.hover);
         }
         aa_border(r, rad, border);
 
@@ -950,7 +951,7 @@ private:
         const float track = is_play && b.enabled ? 1.5f : 0.f;
         const float tw = measure(f, b.label, track);
         const rgba tc = !b.enabled ? c_dim : is_play ? c_text
-                      : (b.style == btn_style::gold ? c_gold_bright : lerp_c(c_sub, c_text, anim.hover));
+                      : (b.style == btn_style::ember ? c_text : lerp_c(c_sub, c_text, anim.hover));
         const float tx = r.x + (r.w - tw) * 0.5f;
         const float ty = r.y + (r.h - f.size / s) * 0.5f - 1.f;
         if (is_play && b.enabled) text_shadow(f, b.label, tx, ty, tc, track);

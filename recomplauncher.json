@@ -6,7 +6,8 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your PlayStation 3 copy of Asura's Wrath (BLES01227 EU or BLUS30721 US): disc folder (PS3_GAME) or decrypted .iso.",
+      "label": "Asura's Wrath (PS3)",
+      "help": "Your EU (BLES01227) or US (BLUS30721) copy: the disc folder with PS3_GAME, or a decrypted .iso.",
       "formats": [
         { "type": "file", "extensions": ["iso"] },
         { "type": "folder" }
@@ -17,7 +18,8 @@
     },
     {
       "id": "update",
-      "label": "Official 1.02 update (.pkg). Optional: leave blank to download automatically from Sony during setup.",
+      "label": "Update 1.02",
+      "help": "Optional. Leave it empty and setup downloads it from Sony.",
       "role": "update",
       "optional": true,
       "formats": [
@@ -26,7 +28,8 @@
     },
     {
       "id": "dlc1",
-      "label": "DLC: Episode 11.5 (.pkg, EU or US). Optional. Put its .rap licence in the same folder as the .pkg.",
+      "label": "Episode 11.5: Forging Ahead",
+      "help": "Optional DLC (.pkg, EU or US). Keep its .rap licence in the same folder.",
       "role": "dlc",
       "optional": true,
       "formats": [
@@ -35,7 +38,8 @@
     },
     {
       "id": "dlc2",
-      "label": "DLC: Episode 15.5 (.pkg, EU or US). Optional. Put its .rap licence in the same folder as the .pkg.",
+      "label": "Episode 15.5: Defiance",
+      "help": "Optional DLC (.pkg, EU or US). Keep its .rap licence in the same folder.",
       "role": "dlc",
       "optional": true,
       "formats": [
@@ -44,7 +48,8 @@
     },
     {
       "id": "dlc3",
-      "label": "DLC: Part IV Nirvana (.pkg, EU or US). Optional. Put its .rap licence in the same folder as the .pkg.",
+      "label": "Part IV: Nirvana (Episodes 19–22)",
+      "help": "Optional DLC (.pkg, EU or US). Keep its .rap licence in the same folder.",
       "role": "dlc",
       "optional": true,
       "formats": [
@@ -53,7 +58,8 @@
     },
     {
       "id": "dlc4",
-      "label": "DLC: Lost Episode 1 (.pkg, EU or US). Optional. Put its .rap licence in the same folder as the .pkg.",
+      "label": "Lost Episode 1: At Last, Someone Angrier Than Me",
+      "help": "Optional DLC (.pkg, EU or US). Keep its .rap licence in the same folder.",
       "role": "dlc",
       "optional": true,
       "formats": [
@@ -62,7 +68,8 @@
     },
     {
       "id": "dlc5",
-      "label": "DLC: Lost Episode 2 (.pkg, EU or US). Optional. Put its .rap licence in the same folder as the .pkg.",
+      "label": "Lost Episode 2: The Strongest vs. the Angriest",
+      "help": "Optional DLC (.pkg, EU or US). Keep its .rap licence in the same folder.",
       "role": "dlc",
       "optional": true,
       "formats": [
@@ -108,7 +115,7 @@
     {
       "id": "resolution",
       "label": "Resolution",
-      "help": "Internal rendering resolution. Native follows your display, including 16:10 and ultrawide. 720p is the PlayStation 3 original.",
+      "help": "Rendering resolution. With FSR or DLSS this is the output resolution, and Quality, Balanced and Performance render below it.",
       "group": "Graphics",
       "choices": [
         { "label": "Native (match display)", "set": { "resolution": "native" } },
@@ -124,16 +131,19 @@
     {
       "id": "frame_rate",
       "label": "Frame Rate",
-      "help": "Frame rate limit. 30 FPS uses the console's original pacing.",
+      "help": "Frame rate limit. 30 uses the console's original pacing.",
       "group": "Graphics",
       "choices": [
         { "label": "30 FPS (Console)", "set": { "frame_rate": "30" } },
         { "label": "60 FPS", "set": { "frame_rate": "60" } },
+        { "label": "75 FPS", "set": { "frame_rate": "75" } },
+        { "label": "90 FPS", "set": { "frame_rate": "90" } },
         { "label": "120 FPS", "set": { "frame_rate": "120" } },
         { "label": "144 FPS", "set": { "frame_rate": "144" } },
         { "label": "165 FPS", "set": { "frame_rate": "165" } },
         { "label": "180 FPS", "set": { "frame_rate": "180" } },
         { "label": "240 FPS", "set": { "frame_rate": "240" } },
+        { "label": "360 FPS", "set": { "frame_rate": "360" } },
         { "label": "Unlimited", "set": { "frame_rate": "unlimited" } }
       ],
       "defaults": { "frame_rate": "unlimited" }
@@ -141,15 +151,19 @@
     {
       "id": "anti_aliasing",
       "label": "Anti-Aliasing / Upscaling",
-      "help": "SMAA, AMD FSR, or NVIDIA DLSS / DLAA anti-aliasing and upscaling.",
+      "help": "SMAA, or AMD FSR and NVIDIA DLSS. Native AA and DLAA anti-alias at full resolution; Quality, Balanced and Performance render lower and upscale for more speed. FSR 4 gives the best image, FSR 3.1 is lighter on older GPUs.",
       "group": "Graphics",
       "choices": [
         { "label": "Off", "set": { "anti_aliasing": "off" } },
         { "label": "SMAA", "set": { "anti_aliasing": "on" } },
-        { "label": "FSR Native AA", "set": { "anti_aliasing": "fsr_native" } },
-        { "label": "FSR Quality", "set": { "anti_aliasing": "fsr_quality" } },
-        { "label": "FSR Balanced", "set": { "anti_aliasing": "fsr_balanced" } },
-        { "label": "FSR Performance", "set": { "anti_aliasing": "fsr_performance" } },
+        { "label": "FSR 4 Native AA", "set": { "anti_aliasing": "fsr4_native" } },
+        { "label": "FSR 4 Quality", "set": { "anti_aliasing": "fsr4_quality" } },
+        { "label": "FSR 4 Balanced", "set": { "anti_aliasing": "fsr4_balanced" } },
+        { "label": "FSR 4 Performance", "set": { "anti_aliasing": "fsr4_performance" } },
+        { "label": "FSR 3.1 Native AA", "set": { "anti_aliasing": "fsr3_native" } },
+        { "label": "FSR 3.1 Quality", "set": { "anti_aliasing": "fsr3_quality" } },
+        { "label": "FSR 3.1 Balanced", "set": { "anti_aliasing": "fsr3_balanced" } },
+        { "label": "FSR 3.1 Performance", "set": { "anti_aliasing": "fsr3_performance" } },
         { "label": "NVIDIA DLAA", "set": { "anti_aliasing": "dlaa" } },
         { "label": "DLSS Quality", "set": { "anti_aliasing": "dlss_quality" } },
         { "label": "DLSS Balanced", "set": { "anti_aliasing": "dlss_balanced" } },
@@ -160,7 +174,7 @@
     {
       "id": "rcas_sharpness",
       "label": "RCAS Sharpness",
-      "help": "Robust Contrast-Adaptive Sharpening for the FSR and DLSS modes (0% disables it).",
+      "help": "Extra sharpening after FSR or DLSS. 0% turns it off.",
       "group": "Graphics",
       "slider": {
         "key": "rcas_sharpness",
@@ -205,10 +219,21 @@
       "defaults": { "bloom": "on" }
     },
     {
+      "id": "letterbox",
+      "label": "Cinematic Letterbox",
+      "help": "Black bars in cutscenes. Off shows the full picture and enlarges letterboxed movies on wide screens.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "On", "set": { "letterbox": "on" } },
+        { "label": "Off", "set": { "letterbox": "off" } }
+      ],
+      "defaults": { "letterbox": "on" }
+    },
+    {
       "id": "language",
       "label": "Language",
-      "help": "Text and menu language. Takes effect on next launch.",
-      "group": "Language",
+      "help": "Text and menu language. Takes effect after restarting the game.",
+      "group": "Interface",
       "choices": [
         { "label": "System Default", "set": { "language": "auto" } },
         { "label": "English", "set": { "language": "en" } },
@@ -219,6 +244,19 @@
         { "label": "Italian", "set": { "language": "it" } }
       ],
       "defaults": { "language": "auto" }
+    },
+    {
+      "id": "button_prompts",
+      "label": "Controller Button Icons",
+      "help": "Button icons for controllers. Automatic follows the connected controller; pick a style when a remote or remapped controller reports the wrong type.",
+      "group": "Interface",
+      "choices": [
+        { "label": "Automatic", "set": { "button_prompts": "auto" } },
+        { "label": "PlayStation", "set": { "button_prompts": "playstation" } },
+        { "label": "Xbox", "set": { "button_prompts": "xbox" } },
+        { "label": "Nintendo", "set": { "button_prompts": "nintendo" } }
+      ],
+      "defaults": { "button_prompts": "auto" }
     },
     {
       "id": "mouse_sensitivity",
@@ -259,7 +297,7 @@
     {
       "id": "inf_burst",
       "label": "Infinite Burst",
-      "help": "Keep the Burst gauge full at all times.",
+      "help": "Any Burst gauge gain fills the gauge completely. Spending it works normally, so scripted Burst scenes play as intended.",
       "group": "Cheats",
       "choices": [
         { "label": "Off", "set": { "inf_burst": "off" } },
@@ -270,7 +308,7 @@
     {
       "id": "inf_unlimited",
       "label": "Infinite Unlimited",
-      "help": "Keep the Unlimited gauge full and prevent forced deactivation.",
+      "help": "Any Unlimited gauge gain fills the gauge completely, and Unlimited mode is not force-ended.",
       "group": "Cheats",
       "choices": [
         { "label": "Off", "set": { "inf_unlimited": "off" } },
@@ -400,8 +438,8 @@
     },
     {
       "id": "clear-cache",
-      "label": "Clear Shader Cache",
-      "help": "Deletes compiled Vulkan shader and pipeline caches so they rebuild on next launch.",
+      "label": "Re-check Shaders",
+      "help": "On the next launch the game checks your graphics driver's shader cache again and offers to prepare anything missing.",
       "clear": "data/cache"
     }
   ],
