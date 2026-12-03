@@ -62,6 +62,7 @@ struct launch_options {
     std::vector<std::filesystem::path> items;
     bool prepare = false;
     bool launcher = false;
+    bool shader_check = false;
 };
 
 struct game_add_target {

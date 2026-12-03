@@ -2,4 +2,9 @@
 
 #include "game_files.h"
 
-void prepare_shaders(const game_files& files);
+#include <filesystem>
+#include <string>
+#include <vector>
+
+void prepare_shaders(const game_files& files, const std::filesystem::path& executable, const std::vector<std::string>& args);
+int check_shaders(const game_files& files, const std::filesystem::path& cache_dir);

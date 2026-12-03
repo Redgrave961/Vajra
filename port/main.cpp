@@ -403,18 +403,20 @@ extern "C" int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* at
 namespace {
 
 #ifdef _WIN32
-std::filesystem::path executable_dir()
+std::filesystem::path executable_file()
 {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
         const DWORD n = GetModuleFileNameW(nullptr, path.data(), (DWORD)path.size());
         if (n < path.size()) {
             path.resize(n);
-            return std::filesystem::path(path).parent_path();
+            return path;
         }
         path.resize(path.size() * 2);
     }
 }
+
+std::filesystem::path executable_dir() { return executable_file().parent_path(); }
 
 void default_env(const char* name, const std::filesystem::path& value)
 {
@@ -455,6 +457,8 @@ void run_guest(uint32_t entry)
     if (thread) WaitForSingleObject(thread, INFINITE);
 }
 #else
+std::filesystem::path executable_file() { return std::filesystem::read_symlink("/proc/self/exe"); }
+
 std::filesystem::path executable_dir()
 {
     const char* image = std::getenv("APPIMAGE");
@@ -627,6 +631,7 @@ int main(int argc, char** argv)
         };
         std::filesystem::path item;
         if (a == "--prepare") opts.prepare = true;
+        else if (a == "--shader-check") opts.shader_check = true;
         else if (take("--data", data_dir)) {}
         else if (take("--game", opts.game)) {}
         else if (take("--update", opts.update)) {}
@@ -658,6 +663,10 @@ int main(int argc, char** argv)
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         return prepare_game_files(data_dir, opts);
     }
+    if (opts.shader_check) {
+        game_files files;
+        return load_game_files(data_dir, {}, files, opts) ? check_shaders(files, data_dir / "cache") : 2;
+    }
 
     attach_log(data_dir);
     const std::filesystem::path icon = desktop_identity();
@@ -688,7 +697,7 @@ int main(int argc, char** argv)
     const std::string icon_path = utf8_from_path(icon);
     rsx_core_set_renderer(rsx_vk_renderer(cellGame_get_title(), cache_dir_utf8.c_str(), icon_path.c_str()));
     use_button_prompts();
-    prepare_shaders(files);
+    prepare_shaders(files, executable_file(), owned_args);
     std::vector<uint8_t>().swap(files.elf);
 
     ppu_recomp_register();

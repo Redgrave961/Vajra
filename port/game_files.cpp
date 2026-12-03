@@ -1323,15 +1323,19 @@ bool load_game_files(const std::filesystem::path& exe, const std::filesystem::pa
     std::filesystem::create_directories(out.hdd1, ec);
 
     mounted m = mount(exe, paths, out.user);
-    if (!m.check.ready() || m.check.licences.state == item_state::warn) {
-        const bool ok = run_setup(exe, icon, paths, m.check, notes);
-        std::filesystem::remove_all(exe / "user" / "check", ec);
-        if (!ok) return false;
-        m = mount(exe, paths, out.user);
+    if (opts.shader_check) {
         if (!m.check.ready()) return false;
+    } else {
+        if (!m.check.ready() || m.check.licences.state == item_state::warn) {
+            const bool ok = run_setup(exe, icon, paths, m.check, notes);
+            std::filesystem::remove_all(exe / "user" / "check", ec);
+            if (!ok) return false;
+            m = mount(exe, paths, out.user);
+            if (!m.check.ready()) return false;
+        }
+        write_paths(exe, paths);
+        for (const report_line& line : dlc_report(m.check, notes)) std::fprintf(stderr, "[dlc] %s\n", line.text().c_str());
     }
-    write_paths(exe, paths);
-    for (const report_line& line : dlc_report(m.check, notes)) std::fprintf(stderr, "[dlc] %s\n", line.text().c_str());
     out.flash = firmware_dir(exe, paths);
     out.bdvd = m.bdvd;
     out.elf = std::move(m.elf);
