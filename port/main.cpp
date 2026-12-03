@@ -689,7 +689,7 @@ int main(int argc, char** argv)
     }
     if (opts.shader_check) {
         game_files files;
-        return load_game_files(data_dir, {}, files, opts) ? check_shaders(files, data_dir / "cache") : 2;
+        return load_game_files(data_dir, {}, files, opts) ? check_shaders(files, data_dir / "cache", executable_file()) : 2;
     }
 
     attach_log(data_dir);

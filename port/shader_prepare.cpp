@@ -465,23 +465,27 @@ void prepare_shaders(const game_files& files, const std::filesystem::path& execu
             }
         }
     }
-    rsx_vk_prepare_finish(prepared, content);
+    rsx_vk_prepare_finish(prepared);
 }
 
-int check_shaders(const game_files& files, const std::filesystem::path& cache_dir)
+int check_shaders(const game_files& files, const std::filesystem::path& cache_dir, const std::filesystem::path& executable)
 {
-    rsx_vk_shader_compiler* c = rsx_vk_compiler_open(utf8_from_path(cache_dir).c_str(), [](void*) { report("missing\n"); }, nullptr);
+    const std::string cache = utf8_from_path(cache_dir);
+    rsx_vk_shader_compiler* c = rsx_vk_compiler_open(cache.c_str(), [](void*) { report("missing\n"); }, nullptr);
     if (!c) return 1;
-    scan_all(files, gather(files), c);
+    const std::vector<source_file> sources = gather(files);
+    const uint64_t content = fingerprint(sources, files.elf, executable);
+    scan_all(files, sources, c);
     u32 checked = 0;
     const int missing = rsx_vk_compiler_missing(c, &checked);
-    if (missing >= 0 && report("checked %u %d\n", checked, missing) && missing > 0) {
+    if (missing == 0 && rsx_vk_compiler_mark(c, cache.c_str(), content)) report("checked %u 0\n", checked);
+    else if (missing > 0 && report("checked %u %d\n", checked, missing)) {
         char command[16];
         if (std::fgets(command, sizeof command, stdin) && !std::strcmp(command, "build\n")) {
             const int built = rsx_vk_compiler_build(c, [](void*, u32 done, u32 total, uint64_t cost_done, uint64_t cost_total) {
                 return report("progress %u %u %llu %llu\n", done, total, (unsigned long long)cost_done, (unsigned long long)cost_total) ? 1 : 0;
             }, nullptr);
-            report("built %d\n", built);
+            report("built %d\n", built && rsx_vk_compiler_mark(c, cache.c_str(), content) ? 1 : 0);
         }
     }
     rsx_vk_compiler_close(c);
