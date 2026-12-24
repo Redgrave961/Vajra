@@ -3,6 +3,7 @@
   "format": 1,
   "name": "Vajra (Asura's Wrath)",
   "repo": "Redgrave961/Vajra",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "game",
